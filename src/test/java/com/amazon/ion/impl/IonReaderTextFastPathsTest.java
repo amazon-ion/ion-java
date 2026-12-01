@@ -337,7 +337,8 @@ public class IonReaderTextFastPathsTest {
         List<String> lobs = new ArrayList<>(Arrays.asList("{{invalid_blob}} 7", "{{\"x\\q\"}} 7"));
         List<String> fieldNames = new ArrayList<>(Arrays.asList("{'x\\q':1, b:2} 7", "{\"x\\q\":1, b:2} 7"));
         if (source != Source.STREAM_1_BYTE_READS) {
-            // A triple-quoted clob read a byte at a time fails even when it is valid, a separate problem.
+            // A triple-quoted clob read a byte at a time fails even when it is valid.
+            // See: https://github.com/amazon-ion/ion-java/issues/1187
             lobs.add("{{'''x\\q'''}} 7");
             // Values longer than a page.
             lobs.add("{{" + repeat("A", 2 * PAGE) + "_}} 7");
