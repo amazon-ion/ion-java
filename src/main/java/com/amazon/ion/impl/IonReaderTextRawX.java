@@ -1085,35 +1085,41 @@ abstract class IonReaderTextRawX
             // _scanner.load_save_point_contents( _current_value_save_point, sb);
 
             _scanner.save_point_activate(_current_value_save_point);
-            switch (token_type) {
-            default:
-                _scanner.load_raw_characters(sb);
-                break;
-            case IonTokenConstsX.TOKEN_SYMBOL_IDENTIFIER:
-                _scanner.load_symbol_identifier(sb);
-                _value_type = IonType.SYMBOL;
-                break;
-            case IonTokenConstsX.TOKEN_SYMBOL_OPERATOR:
-                _scanner.load_symbol_operator(sb);
-                _value_type = IonType.SYMBOL;
-                break;
-            case IonTokenConstsX.TOKEN_SYMBOL_QUOTED:
-                clob_chars_only = (IonType.CLOB == _value_type);
-                _scanner.load_single_quoted_string(sb, clob_chars_only);
-                _value_type = IonType.SYMBOL;
-                break;
-            case IonTokenConstsX.TOKEN_STRING_DOUBLE_QUOTE:
-                clob_chars_only = (IonType.CLOB == _value_type);
-                _scanner.load_double_quoted_string(sb, clob_chars_only);
-                _value_type = IonType.STRING;
-                break;
-            case IonTokenConstsX.TOKEN_STRING_TRIPLE_QUOTE:
-                clob_chars_only = (IonType.CLOB == _value_type);
-                _scanner.load_triple_quoted_string(sb, clob_chars_only);
-                _value_type = IonType.STRING;
-                break;
+            try {
+                switch (token_type) {
+                default:
+                    _scanner.load_raw_characters(sb);
+                    break;
+                case IonTokenConstsX.TOKEN_SYMBOL_IDENTIFIER:
+                    _scanner.load_symbol_identifier(sb);
+                    _value_type = IonType.SYMBOL;
+                    break;
+                case IonTokenConstsX.TOKEN_SYMBOL_OPERATOR:
+                    _scanner.load_symbol_operator(sb);
+                    _value_type = IonType.SYMBOL;
+                    break;
+                case IonTokenConstsX.TOKEN_SYMBOL_QUOTED:
+                    clob_chars_only = (IonType.CLOB == _value_type);
+                    _scanner.load_single_quoted_string(sb, clob_chars_only);
+                    _value_type = IonType.SYMBOL;
+                    break;
+                case IonTokenConstsX.TOKEN_STRING_DOUBLE_QUOTE:
+                    clob_chars_only = (IonType.CLOB == _value_type);
+                    _scanner.load_double_quoted_string(sb, clob_chars_only);
+                    _value_type = IonType.STRING;
+                    break;
+                case IonTokenConstsX.TOKEN_STRING_TRIPLE_QUOTE:
+                    clob_chars_only = (IonType.CLOB == _value_type);
+                    _scanner.load_triple_quoted_string(sb, clob_chars_only);
+                    _value_type = IonType.STRING;
+                    break;
+                }
             }
-            _scanner.save_point_deactivate(_current_value_save_point);
+            finally {
+                // Deactivate even if the read throws: an active save point keeps the
+                // stream inside the value's text and cannot be cleared.
+                _scanner.save_point_deactivate(_current_value_save_point);
+            }
             _current_value_buffer_loaded = true;
         }
         else {

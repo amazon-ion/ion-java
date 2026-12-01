@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion;
 
 import com.amazon.ion.system.IonReaderBuilder;
@@ -160,6 +147,53 @@ public class IonReaderCloseableTest {
         byte[] binary = IonSystemBuilder.standard().build().getLoader().load("{name:\"test\"}").getBytes();
         IonReader reader = IonReaderBuilder.standard().build(binary);
         assertAtEndAfterClose(reader);
+    }
+
+    // Malformed values that the text reader reads back from a save point: lobs and quoted field names.
+    private static final String[] MALFORMED_SAVE_POINT_VALUES = {
+        "{{invalid_blob}}",
+        "{{\"\\q\"}}",
+        "{{'''\\q'''}}",
+        "{\"\\q\":1}",
+        "{'\\q':1}",
+        "{a:{{invalid_blob}}}",
+        "{a:[{b:{{invalid_blob}}}]}",
+        "{id:12345,name:\"x\",items:[{kind:\"k\",type:\"t\",data:{a:{{invalid_blob}}}}]}",
+    };
+
+    @Test
+    public void testTextReaderClosesAfterMalformedValue() throws IOException {
+        IonSystem system = IonSystemBuilder.standard().build();
+        for (String ion : MALFORMED_SAVE_POINT_VALUES) {
+            byte[] bytes = ion.getBytes("UTF-8");
+            String message = null;
+            for (IonReader reader : new IonReader[] {
+                IonReaderBuilder.standard().build(ion),
+                IonReaderBuilder.standard().build(bytes),
+            }) {
+                try {
+                    system.getLoader().load(reader);
+                    fail("Expected IonException for " + ion);
+                } catch (IonException e) {
+                    message = e.getMessage();
+                }
+                try {
+                    reader.close();
+                } catch (Throwable t) {
+                    throw new AssertionError("close() after the IonException for " + ion + " threw " + t, t);
+                }
+                assertNull("next() after close() should report end of stream for " + ion, reader.next());
+            }
+
+            // singleValue(byte[]) closes its reader in a finally block: the caller must get the value's own
+            // IonException, not one thrown by close().
+            try {
+                system.singleValue(bytes);
+                fail("Expected IonException for " + ion);
+            } catch (IonException e) {
+                assertEquals("IonException from singleValue(byte[]) for " + ion, message, e.getMessage());
+            }
+        }
     }
 }
 

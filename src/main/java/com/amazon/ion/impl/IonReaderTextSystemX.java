@@ -744,8 +744,14 @@ class IonReaderTextSystemX
             try {
                 assert(_current_value_save_point_loaded && _current_value_save_point.isDefined());
                 _scanner.save_point_activate(_current_value_save_point);
-                _lob_actual_len = readBytes(_lob_bytes, 0, (int)raw_size);
-                _scanner.save_point_deactivate(_current_value_save_point);
+                try {
+                    _lob_actual_len = readBytes(_lob_bytes, 0, (int)raw_size);
+                }
+                finally {
+                    // Deactivate even if the read throws: an active save point keeps the
+                    // stream inside the value's text and cannot be cleared.
+                    _scanner.save_point_deactivate(_current_value_save_point);
+                }
             }
             catch (IOException e) {
                 throw new IonException(e);

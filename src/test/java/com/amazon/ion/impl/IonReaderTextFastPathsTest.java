@@ -19,13 +19,13 @@ import com.amazon.ion.TextSpan;
 import com.amazon.ion.system.IonSystemBuilder;
 import com.amazon.ion.system.IonTextWriterBuilder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -323,6 +323,55 @@ public class IonReaderTextFastPathsTest {
             assertTrue(e.getMessage().startsWith("invalid character ") && e.getMessage().contains(" encountered in base64 value"),
                     source + ": " + text + ": " + e.getMessage());
         }
+    }
+
+    /**
+     * A malformed lob or quoted field name, which the reader skips first and reads back later from where it starts,
+     * throws an IonException and leaves the reader usable: reading it again throws an IonException again, the reader
+     * moves on to the next value, and close() succeeds. Before, the error left the reader reading from where the value
+     * starts, and these failed with an AssertionError (an IllegalArgumentException without -ea).
+     */
+    @ParameterizedTest
+    @EnumSource(Source.class)
+    public void malformedValuesLeaveTheReaderUsable(Source source) throws IOException {
+        List<String> lobs = new ArrayList<>(Arrays.asList("{{invalid_blob}} 7", "{{\"x\\q\"}} 7"));
+        List<String> fieldNames = new ArrayList<>(Arrays.asList("{'x\\q':1, b:2} 7", "{\"x\\q\":1, b:2} 7"));
+        if (source != Source.STREAM_1_BYTE_READS) {
+            // A triple-quoted clob read a byte at a time fails even when it is valid, a separate problem.
+            lobs.add("{{'''x\\q'''}} 7");
+            // Values longer than a page.
+            lobs.add("{{" + repeat("A", 2 * PAGE) + "_}} 7");
+            lobs.add("{{\"" + repeat("x", 2 * PAGE) + "\\q\"}} 7");
+            fieldNames.add("{'" + repeat("x", 2 * PAGE) + "\\q':1, b:2} 7");
+        }
+        for (String text : lobs) {
+            for (boolean inPieces : new boolean[] {false, true}) {
+                String label = source + ": " + shorten(text) + (inPieces ? " read with getBytes()" : " read with newBytes()");
+                IonReader reader = source.open(text);
+                Executable read = inPieces ? () -> reader.getBytes(new byte[3], 0, 3) : reader::newBytes;
+                assertTrue(IonType.isLob(reader.next()), label);
+                assertThrows(IonException.class, read, label);
+                assertThrows(IonException.class, read, label + ", read again");
+                assertEquals(IonType.INT, reader.next(), label + ", next value");
+                assertEquals(7, reader.intValue(), label + ", next value");
+                reader.close();
+                assertNull(reader.next(), label + ", after close()");
+            }
+        }
+        for (String text : fieldNames) {
+            String label = source + ": " + shorten(text);
+            IonReader reader = source.open(text);
+            assertEquals(IonType.STRUCT, reader.next(), label);
+            reader.stepIn();
+            assertThrows(IonException.class, reader::next, label);
+            assertThrows(IonException.class, reader::next, label + ", next() again");
+            reader.close();
+            assertNull(reader.next(), label + ", after close()");
+        }
+    }
+
+    private static String shorten(String text) {
+        return text.length() <= 40 ? escape(text) : escape(text.substring(0, 20)) + "... (" + text.length() + " characters)";
     }
 
     /**
