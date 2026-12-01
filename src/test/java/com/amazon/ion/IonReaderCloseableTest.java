@@ -171,28 +171,18 @@ public class IonReaderCloseableTest {
                 IonReaderBuilder.standard().build(ion),
                 IonReaderBuilder.standard().build(bytes),
             }) {
-                try {
-                    system.getLoader().load(reader);
-                    fail("Expected IonException for " + ion);
-                } catch (IonException e) {
-                    message = e.getMessage();
-                }
-                try {
-                    reader.close();
-                } catch (Throwable t) {
-                    throw new AssertionError("close() after the IonException for " + ion + " threw " + t, t);
-                }
+                IonException e = assertThrows("Expected IonException for " + ion, IonException.class,
+                    () -> system.getLoader().load(reader));
+                message = e.getMessage();
+                reader.close();
                 assertNull("next() after close() should report end of stream for " + ion, reader.next());
             }
 
             // singleValue(byte[]) closes its reader in a finally block: the caller must get the value's own
             // IonException, not one thrown by close().
-            try {
-                system.singleValue(bytes);
-                fail("Expected IonException for " + ion);
-            } catch (IonException e) {
-                assertEquals("IonException from singleValue(byte[]) for " + ion, message, e.getMessage());
-            }
+            IonException e = assertThrows("Expected IonException for " + ion, IonException.class,
+                () -> system.singleValue(bytes));
+            assertEquals("IonException from singleValue(byte[]) for " + ion, message, e.getMessage());
         }
     }
 }

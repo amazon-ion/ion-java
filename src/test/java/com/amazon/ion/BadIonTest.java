@@ -60,12 +60,7 @@ public class BadIonTest
     throws Exception
     {
         byte[] bytes = _Private_Utils.loadFileBytes(myTestFile);
-        try
-        {
-            loader().load(bytes);
-            fail("Expected IonException");
-        }
-        catch (IonException e) { /* good */ }
+        assertThrows(IonException.class, () -> loader().load(bytes));
     }
 
 
