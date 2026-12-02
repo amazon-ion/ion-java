@@ -21,7 +21,9 @@ import com.amazon.ion.system.IonTextWriterBuilder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
@@ -33,6 +35,8 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -156,54 +160,75 @@ public class IonReaderTextFastPathsTest {
         }
     }
 
+    /** Each text with every number of bytes per read, from 1 to the text's length. */
+    private static Stream<Arguments> everyReadSize(String... texts) {
+        return Arrays.stream(texts).flatMap(text -> IntStream.rangeClosed(1, text.getBytes(StandardCharsets.UTF_8).length)
+                .mapToObj(bytesPerRead -> Arguments.of(text, bytesPerRead)));
+    }
+
+    private static IonReader inReadsOf(int bytesPerRead, String text) {
+        return SYSTEM.newReader(new LimitedReads(text.getBytes(StandardCharsets.UTF_8), bytesPerRead));
+    }
+
+    private static Stream<Arguments> tripleQuotedText() {
+        return everyReadSize("{{'''abc'''}}", "{{''''''}}", "{{'''a''b''' '''c'''}} 7", "{a:{{'''abc'''}}, b:[{{'''d'''}}]}",
+                "{'''abc''':1}");
+    }
+
     /**
      * Triple-quoted clobs and field names read the same wherever pages end around their closing quotes. After the
      * closing quotes, the reader marks the end of the text at the first of them, which can be on an earlier page, or
-     * several pages back when each read returns a few bytes. A malformed one throws the same IonException as before.
-     * See: https://github.com/amazon-ion/ion-java/issues/1187
+     * several pages back when each read returns a few bytes. See: https://github.com/amazon-ion/ion-java/issues/1187
      */
-    @Test
-    public void tripleQuotedTextReadsTheSameWhereverPagesEnd() throws IOException {
-        String[] texts = {"{{'''abc'''}}", "{{''''''}}", "{{'''a''b''' '''c'''}} 7", "{a:{{'''abc'''}}, b:[{{'''d'''}}]}",
-            "{'''abc''':1}"};
-        for (String text : texts) {
-            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-            IonDatagram expected = load(Source.BYTES, text);
-            for (int max = 1; max <= bytes.length; max++) {
-                assertEquals(expected, load(SYSTEM.newReader(new LimitedReads(bytes, max))), text + " read " + max + " bytes at a time");
-            }
+    @ParameterizedTest(name = "{0} read {1} bytes at a time")
+    @MethodSource("tripleQuotedText")
+    public void tripleQuotedTextReadsTheSameWhereverPagesEnd(String text, int bytesPerRead) {
+        assertEquals(load(Source.BYTES, text), load(inReadsOf(bytesPerRead, text)));
+    }
+
+    private static Stream<Arguments> malformedTripleQuotedText() {
+        return everyReadSize("{{'''abc''", "{'''abc''");
+    }
+
+    /** Unterminated triple-quoted text throws the same IonException wherever pages end. */
+    @ParameterizedTest(name = "{0} read {1} bytes at a time")
+    @MethodSource("malformedTripleQuotedText")
+    public void malformedTripleQuotedTextThrowsTheSameWhereverPagesEnd(String text, int bytesPerRead) {
+        IonException expected = assertThrows(IonException.class, () -> load(Source.BYTES, text));
+        IonException actual = assertThrows(IonException.class, () -> load(inReadsOf(bytesPerRead, text)));
+        assertEquals(expected.getClass(), actual.getClass());
+    }
+
+    private static Stream<Arguments> tripleQuotedClob() {
+        return everyReadSize("{{'''abc'''}}");
+    }
+
+    /** newBytes(), byteSize() and getBytes() return a triple-quoted clob's bytes wherever pages end. */
+    @ParameterizedTest(name = "{0} read {1} bytes at a time")
+    @MethodSource("tripleQuotedClob")
+    public void tripleQuotedClobBytesWhereverPagesEnd(String text, int bytesPerRead) throws IOException {
+        byte[] expected;
+        try (IonReader reader = Source.BYTES.open(text)) {
+            assertEquals(IonType.CLOB, reader.next());
+            expected = reader.newBytes();
         }
-        for (String text : new String[] {"{{'''abc''", "{'''abc''"}) {
-            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-            Class<?> expected = assertThrows(IonException.class, () -> load(Source.BYTES, text), text).getClass();
-            for (int max = 1; max <= bytes.length; max++) {
-                LimitedReads input = new LimitedReads(bytes, max);
-                String label = text + " read " + max + " bytes at a time";
-                assertEquals(expected, assertThrows(IonException.class, () -> load(SYSTEM.newReader(input)), label).getClass(), label);
-            }
+        try (IonReader reader = inReadsOf(bytesPerRead, text)) {
+            assertEquals(IonType.CLOB, reader.next());
+            assertArrayEquals(expected, reader.newBytes());
         }
-        byte[] bytes = "{{'''abc'''}}".getBytes(StandardCharsets.UTF_8);
-        byte[] abc = "abc".getBytes(StandardCharsets.US_ASCII);
-        for (int max = 1; max <= bytes.length; max++) {
-            String label = "{{'''abc'''}} read " + max + " bytes at a time";
-            try (IonReader reader = SYSTEM.newReader(new LimitedReads(bytes, max))) {
-                assertEquals(IonType.CLOB, reader.next(), label);
-                assertArrayEquals(abc, reader.newBytes(), label);
-            }
-            try (IonReader reader = SYSTEM.newReader(new LimitedReads(bytes, max))) {
-                assertEquals(IonType.CLOB, reader.next(), label);
-                assertEquals(abc.length, reader.byteSize(), label);
-            }
-            try (IonReader reader = SYSTEM.newReader(new LimitedReads(bytes, max))) {
-                assertEquals(IonType.CLOB, reader.next(), label);
-                byte[] buffer = new byte[abc.length];
-                assertEquals(abc.length, reader.getBytes(buffer, 0, buffer.length), label);
-                assertArrayEquals(abc, buffer, label);
-            }
+        try (IonReader reader = inReadsOf(bytesPerRead, text)) {
+            assertEquals(IonType.CLOB, reader.next());
+            assertEquals(expected.length, reader.byteSize());
+        }
+        try (IonReader reader = inReadsOf(bytesPerRead, text)) {
+            assertEquals(IonType.CLOB, reader.next());
+            byte[] buffer = new byte[expected.length];
+            assertEquals(expected.length, reader.getBytes(buffer, 0, buffer.length));
+            assertArrayEquals(expected, buffer);
         }
     }
 
-    /** The same when the closing quotes of a clob longer than a page straddle the end of a full page. */
+    /** Triple-quoted clobs longer than a page read the same when their closing quotes straddle the end of a page. */
     @ParameterizedTest
     @EnumSource(value = Source.class, names = "STREAM_1_BYTE_READS", mode = EnumSource.Mode.EXCLUDE)
     public void tripleQuotedClobsEndingAcrossAPageEnd(Source source) throws IOException {
