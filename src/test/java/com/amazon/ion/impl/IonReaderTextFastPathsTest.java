@@ -90,8 +90,12 @@ public class IonReaderTextFastPathsTest {
     }
 
     private static IonDatagram load(Source source, String text) {
+        return load(source.open(text));
+    }
+
+    private static IonDatagram load(IonReader input) {
         IonDatagram datagram = SYSTEM.newDatagram();
-        try (IonReader reader = source.open(text)) {
+        try (IonReader reader = input) {
             IonWriter writer = SYSTEM.newWriter(datagram);
             writer.writeValues(reader);
             writer.close();
@@ -149,6 +153,67 @@ public class IonReaderTextFastPathsTest {
             assertNull(reader.next());
         } catch (IOException e) {
             throw new IonException(e);
+        }
+    }
+
+    /**
+     * Triple-quoted clobs and field names read the same wherever pages end around their closing quotes. After the
+     * closing quotes, the reader marks the end of the text at the first of them, which can be on an earlier page, or
+     * several pages back when each read returns a few bytes. A malformed one throws the same IonException as before.
+     * See: https://github.com/amazon-ion/ion-java/issues/1187
+     */
+    @Test
+    public void tripleQuotedTextReadsTheSameWhereverPagesEnd() throws IOException {
+        String[] texts = {"{{'''abc'''}}", "{{''''''}}", "{{'''a''b''' '''c'''}} 7", "{a:{{'''abc'''}}, b:[{{'''d'''}}]}",
+            "{'''abc''':1}"};
+        for (String text : texts) {
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            IonDatagram expected = load(Source.BYTES, text);
+            for (int max = 1; max <= bytes.length; max++) {
+                assertEquals(expected, load(SYSTEM.newReader(new LimitedReads(bytes, max))), text + " read " + max + " bytes at a time");
+            }
+        }
+        for (String text : new String[] {"{{'''abc''", "{'''abc''"}) {
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            Class<?> expected = assertThrows(IonException.class, () -> load(Source.BYTES, text), text).getClass();
+            for (int max = 1; max <= bytes.length; max++) {
+                LimitedReads input = new LimitedReads(bytes, max);
+                String label = text + " read " + max + " bytes at a time";
+                assertEquals(expected, assertThrows(IonException.class, () -> load(SYSTEM.newReader(input)), label).getClass(), label);
+            }
+        }
+        byte[] bytes = "{{'''abc'''}}".getBytes(StandardCharsets.UTF_8);
+        byte[] abc = "abc".getBytes(StandardCharsets.US_ASCII);
+        for (int max = 1; max <= bytes.length; max++) {
+            String label = "{{'''abc'''}} read " + max + " bytes at a time";
+            try (IonReader reader = SYSTEM.newReader(new LimitedReads(bytes, max))) {
+                assertEquals(IonType.CLOB, reader.next(), label);
+                assertArrayEquals(abc, reader.newBytes(), label);
+            }
+            try (IonReader reader = SYSTEM.newReader(new LimitedReads(bytes, max))) {
+                assertEquals(IonType.CLOB, reader.next(), label);
+                assertEquals(abc.length, reader.byteSize(), label);
+            }
+            try (IonReader reader = SYSTEM.newReader(new LimitedReads(bytes, max))) {
+                assertEquals(IonType.CLOB, reader.next(), label);
+                byte[] buffer = new byte[abc.length];
+                assertEquals(abc.length, reader.getBytes(buffer, 0, buffer.length), label);
+                assertArrayEquals(abc, buffer, label);
+            }
+        }
+    }
+
+    /** The same when the closing quotes of a clob longer than a page straddle the end of a full page. */
+    @ParameterizedTest
+    @EnumSource(value = Source.class, names = "STREAM_1_BYTE_READS", mode = EnumSource.Mode.EXCLUDE)
+    public void tripleQuotedClobsEndingAcrossAPageEnd(Source source) throws IOException {
+        for (int length = PAGE - 40; length <= PAGE; length++) {
+            String content = repeat("x", length);
+            try (IonReader reader = source.open("{{'''" + content + "'''}} 7")) {
+                assertEquals(IonType.CLOB, reader.next(), "length " + length);
+                assertArrayEquals(content.getBytes(StandardCharsets.US_ASCII), reader.newBytes(), "length " + length);
+                assertEquals(IonType.INT, reader.next(), "length " + length);
+            }
         }
     }
 
@@ -334,12 +399,9 @@ public class IonReaderTextFastPathsTest {
     @ParameterizedTest
     @EnumSource(Source.class)
     public void malformedValuesLeaveTheReaderUsable(Source source) throws IOException {
-        List<String> lobs = new ArrayList<>(Arrays.asList("{{invalid_blob}} 7", "{{\"x\\q\"}} 7"));
+        List<String> lobs = new ArrayList<>(Arrays.asList("{{invalid_blob}} 7", "{{\"x\\q\"}} 7", "{{'''x\\q'''}} 7"));
         List<String> fieldNames = new ArrayList<>(Arrays.asList("{'x\\q':1, b:2} 7", "{\"x\\q\":1, b:2} 7"));
         if (source != Source.STREAM_1_BYTE_READS) {
-            // A triple-quoted clob read a byte at a time fails even when it is valid.
-            // See: https://github.com/amazon-ion/ion-java/issues/1187
-            lobs.add("{{'''x\\q'''}} 7");
             // Values longer than a page.
             lobs.add("{{" + repeat("A", 2 * PAGE) + "_}} 7");
             lobs.add("{{\"" + repeat("x", 2 * PAGE) + "\\q\"}} 7");
