@@ -19,13 +19,15 @@ import com.amazon.ion.TextSpan;
 import com.amazon.ion.system.IonSystemBuilder;
 import com.amazon.ion.system.IonTextWriterBuilder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -33,6 +35,8 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -90,8 +94,12 @@ public class IonReaderTextFastPathsTest {
     }
 
     private static IonDatagram load(Source source, String text) {
+        return load(source.open(text));
+    }
+
+    private static IonDatagram load(IonReader input) {
         IonDatagram datagram = SYSTEM.newDatagram();
-        try (IonReader reader = source.open(text)) {
+        try (IonReader reader = input) {
             IonWriter writer = SYSTEM.newWriter(datagram);
             writer.writeValues(reader);
             writer.close();
@@ -149,6 +157,88 @@ public class IonReaderTextFastPathsTest {
             assertNull(reader.next());
         } catch (IOException e) {
             throw new IonException(e);
+        }
+    }
+
+    /** Each text with every number of bytes per read, from 1 to the text's length. */
+    private static Stream<Arguments> everyReadSize(String... texts) {
+        return Arrays.stream(texts).flatMap(text -> IntStream.rangeClosed(1, text.getBytes(StandardCharsets.UTF_8).length)
+                .mapToObj(bytesPerRead -> Arguments.of(text, bytesPerRead)));
+    }
+
+    private static IonReader inReadsOf(int bytesPerRead, String text) {
+        return SYSTEM.newReader(new LimitedReads(text.getBytes(StandardCharsets.UTF_8), bytesPerRead));
+    }
+
+    private static Stream<Arguments> tripleQuotedText() {
+        return everyReadSize("{{'''abc'''}}", "{{''''''}}", "{{'''a''b''' '''c'''}} 7", "{a:{{'''abc'''}}, b:[{{'''d'''}}]}",
+                "{'''abc''':1}");
+    }
+
+    /**
+     * Triple-quoted clobs and field names read the same wherever pages end around their closing quotes. After the
+     * closing quotes, the reader marks the end of the text at the first of them, which can be on an earlier page, or
+     * several pages back when each read returns a few bytes. See: https://github.com/amazon-ion/ion-java/issues/1187
+     */
+    @ParameterizedTest(name = "{0} read {1} bytes at a time")
+    @MethodSource("tripleQuotedText")
+    public void tripleQuotedTextReadsTheSameWhereverPagesEnd(String text, int bytesPerRead) {
+        assertEquals(load(Source.BYTES, text), load(inReadsOf(bytesPerRead, text)));
+    }
+
+    private static Stream<Arguments> malformedTripleQuotedText() {
+        return everyReadSize("{{'''abc''", "{'''abc''");
+    }
+
+    /** Unterminated triple-quoted text throws the same IonException wherever pages end. */
+    @ParameterizedTest(name = "{0} read {1} bytes at a time")
+    @MethodSource("malformedTripleQuotedText")
+    public void malformedTripleQuotedTextThrowsTheSameWhereverPagesEnd(String text, int bytesPerRead) {
+        IonException expected = assertThrows(IonException.class, () -> load(Source.BYTES, text));
+        IonException actual = assertThrows(IonException.class, () -> load(inReadsOf(bytesPerRead, text)));
+        assertEquals(expected.getClass(), actual.getClass());
+    }
+
+    private static Stream<Arguments> tripleQuotedClob() {
+        return everyReadSize("{{'''abc'''}}");
+    }
+
+    /** newBytes(), byteSize() and getBytes() return a triple-quoted clob's bytes wherever pages end. */
+    @ParameterizedTest(name = "{0} read {1} bytes at a time")
+    @MethodSource("tripleQuotedClob")
+    public void tripleQuotedClobBytesWhereverPagesEnd(String text, int bytesPerRead) throws IOException {
+        byte[] expected;
+        try (IonReader reader = Source.BYTES.open(text)) {
+            assertEquals(IonType.CLOB, reader.next());
+            expected = reader.newBytes();
+        }
+        try (IonReader reader = inReadsOf(bytesPerRead, text)) {
+            assertEquals(IonType.CLOB, reader.next());
+            assertArrayEquals(expected, reader.newBytes());
+        }
+        try (IonReader reader = inReadsOf(bytesPerRead, text)) {
+            assertEquals(IonType.CLOB, reader.next());
+            assertEquals(expected.length, reader.byteSize());
+        }
+        try (IonReader reader = inReadsOf(bytesPerRead, text)) {
+            assertEquals(IonType.CLOB, reader.next());
+            byte[] buffer = new byte[expected.length];
+            assertEquals(expected.length, reader.getBytes(buffer, 0, buffer.length));
+            assertArrayEquals(expected, buffer);
+        }
+    }
+
+    /** Triple-quoted clobs longer than a page read the same when their closing quotes straddle the end of a page. */
+    @ParameterizedTest
+    @EnumSource(value = Source.class, names = "STREAM_1_BYTE_READS", mode = EnumSource.Mode.EXCLUDE)
+    public void tripleQuotedClobsEndingAcrossAPageEnd(Source source) throws IOException {
+        for (int length = PAGE - 40; length <= PAGE; length++) {
+            String content = repeat("x", length);
+            try (IonReader reader = source.open("{{'''" + content + "'''}} 7")) {
+                assertEquals(IonType.CLOB, reader.next(), "length " + length);
+                assertArrayEquals(content.getBytes(StandardCharsets.US_ASCII), reader.newBytes(), "length " + length);
+                assertEquals(IonType.INT, reader.next(), "length " + length);
+            }
         }
     }
 
@@ -323,6 +413,53 @@ public class IonReaderTextFastPathsTest {
             assertTrue(e.getMessage().startsWith("invalid character ") && e.getMessage().contains(" encountered in base64 value"),
                     source + ": " + text + ": " + e.getMessage());
         }
+    }
+
+    /**
+     * A malformed lob or quoted field name, which the reader skips first and reads back later from where it starts,
+     * throws an IonException and leaves the reader usable: reading it again throws an IonException again, the reader
+     * moves on to the next value, and close() succeeds. Before, the error left the reader reading from where the value
+     * starts, and these failed with an AssertionError (an IllegalArgumentException without -ea).
+     */
+    @ParameterizedTest
+    @EnumSource(Source.class)
+    public void malformedValuesLeaveTheReaderUsable(Source source) throws IOException {
+        List<String> lobs = new ArrayList<>(Arrays.asList("{{invalid_blob}} 7", "{{\"x\\q\"}} 7", "{{'''x\\q'''}} 7"));
+        List<String> fieldNames = new ArrayList<>(Arrays.asList("{'x\\q':1, b:2} 7", "{\"x\\q\":1, b:2} 7"));
+        if (source != Source.STREAM_1_BYTE_READS) {
+            // Values longer than a page.
+            lobs.add("{{" + repeat("A", 2 * PAGE) + "_}} 7");
+            lobs.add("{{\"" + repeat("x", 2 * PAGE) + "\\q\"}} 7");
+            fieldNames.add("{'" + repeat("x", 2 * PAGE) + "\\q':1, b:2} 7");
+        }
+        for (String text : lobs) {
+            for (boolean inPieces : new boolean[] {false, true}) {
+                String label = source + ": " + shorten(text) + (inPieces ? " read with getBytes()" : " read with newBytes()");
+                IonReader reader = source.open(text);
+                Executable read = inPieces ? () -> reader.getBytes(new byte[3], 0, 3) : reader::newBytes;
+                assertTrue(IonType.isLob(reader.next()), label);
+                assertThrows(IonException.class, read, label);
+                assertThrows(IonException.class, read, label + ", read again");
+                assertEquals(IonType.INT, reader.next(), label + ", next value");
+                assertEquals(7, reader.intValue(), label + ", next value");
+                reader.close();
+                assertNull(reader.next(), label + ", after close()");
+            }
+        }
+        for (String text : fieldNames) {
+            String label = source + ": " + shorten(text);
+            IonReader reader = source.open(text);
+            assertEquals(IonType.STRUCT, reader.next(), label);
+            reader.stepIn();
+            assertThrows(IonException.class, reader::next, label);
+            assertThrows(IonException.class, reader::next, label + ", next() again");
+            reader.close();
+            assertNull(reader.next(), label + ", after close()");
+        }
+    }
+
+    private static String shorten(String text) {
+        return text.length() <= 40 ? escape(text) : escape(text.substring(0, 20)) + "... (" + text.length() + " characters)";
     }
 
     /**
