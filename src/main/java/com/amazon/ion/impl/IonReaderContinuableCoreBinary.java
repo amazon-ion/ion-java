@@ -825,10 +825,15 @@ class IonReaderContinuableCoreBinary extends IonCursorBinary implements IonReade
             return -1;
         }
         prepareScalar();
-        if (valueMarker.endIndex - valueMarker.startIndex > Long.BYTES) {
+        // Skip any leading zero-padding bytes, which do not contribute to the magnitude.
+        long startIndex = valueMarker.startIndex;
+        while (startIndex < valueMarker.endIndex && buffer[(int) startIndex] == 0) {
+            startIndex++;
+        }
+        if (valueMarker.endIndex - startIndex > Integer.BYTES) {
             throw new IonException("Found a symbol ID that was too large to fit in an `int`.");
         }
-        return symbolIdToInt(readUInt(valueMarker.startIndex, valueMarker.endIndex));
+        return symbolIdToInt(readUInt(startIndex, valueMarker.endIndex));
     }
 
     /**
