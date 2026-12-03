@@ -719,6 +719,33 @@ public class IonReaderContinuableCoreBinaryTest {
 
     @ParameterizedTest(name = "constructFromBytes={0}")
     @ValueSource(booleans = {true, false})
+    public void zeroPaddedSymbolValueIdsThatFitInIntSucceed(boolean constructFromBytes) {
+        try (
+            IonReaderContinuableCoreBinary reader = initializeReader(
+                constructFromBytes,
+                0xE0, 0x01, 0x00, 0xEA, // IVM
+                0x7A, // Symbol, length 10
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, // UInt 4, zero-padded beyond 8 bytes
+                0x7D, // Symbol, length 13
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, // Integer.MAX_VALUE
+                0x70, // Symbol, length 0, i.e. symbol ID 0
+                0x76, // Symbol, length 6
+                0x00, 0x00, 0x80, 0x00, 0x00, 0x00 // UInt 2^31, zero-padded, which does not fit in an int
+            )
+        ) {
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertEquals(4, reader.symbolValueId());
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertEquals(Integer.MAX_VALUE, reader.symbolValueId());
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertEquals(0, reader.symbolValueId());
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertThrows(IonException.class, reader::symbolValueId);
+        }
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
     public void timestampYearThatDoesNotFitInIntFailsCleanly(boolean constructFromBytes) {
         try (
             IonReaderContinuableCoreBinary reader = initializeReader(
