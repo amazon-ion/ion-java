@@ -1035,6 +1035,53 @@ public class SymbolTableTest
         assertEquals(Integer.MAX_VALUE - 1, v.getSymbolTable().getImportedMaxId());
     }
 
+    @Test
+    public void testLocalSymbolsThatOverflowMaxId()
+    {
+        int importMaxId = Integer.MAX_VALUE - systemMaxId() - 1;
+
+        // The imports end at Integer.MAX_VALUE - 1, which leaves room for one local symbol only.
+        badValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:1, max_id:" + importMaxId + "}]," +
+            "  symbols:['''x''', '''y''']" +
+            "}\n" +
+            "null");
+
+        // The same, but the second symbol is appended to the existing local symbol table.
+        badValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:1, max_id:" + importMaxId + "}]," +
+            "  symbols:['''x''']" +
+            "}\n" +
+            LocalSymbolTablePrefix +
+            "{" +
+            "  imports:$ion_symbol_table," +
+            "  symbols:['''y''']" +
+            "}\n" +
+            "null");
+
+        IonValue v = oneValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:1, max_id:" + importMaxId + "}]," +
+            "  symbols:['''x''']" +
+            "}\n" +
+            "null");
+        assertEquals(Integer.MAX_VALUE, v.getSymbolTable().getMaxId());
+    }
+
+    @Test
+    public void testImportWithVersionLargerThanInt()
+    {
+        // 4294967298 would be narrowed to version 2.
+        badValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:4294967298, max_id:1}]," +
+            "  symbols:['''local''']" +
+            "}\n" +
+            "null");
+    }
+
     @Test(expected = IonException.class)
     public void testImportWithInexactMatchAndUndefinedMaxId() {
         registerSharedSymtab(IMPORTED_1_SERIALIZED);
