@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl.lite;
 
 import static com.amazon.ion.SymbolTable.UNKNOWN_SYMBOL_ID;
@@ -527,13 +514,13 @@ class ReverseBinaryEncoder
      * sign flag in the first octet of the representation, but part of the
      * extension bits for all other octets.
      * <p>
-     * Writes at least one byte, even for zero values. int parameter is enough
-     * as the scalar and container writers do not have APIs that return long or
-     * BigInteger representations.
+     * Writes at least one byte, even for zero values. The magnitude of the
+     * value must not exceed 2^31, which allows the exponent of a decimal whose
+     * scale is {@link Integer#MIN_VALUE}.
      *
      * @param v
      */
-    private void writeVarInt(int v)
+    private void writeVarInt(long v)
     {
         if (v == 0)
         {
@@ -546,9 +533,6 @@ class ReverseBinaryEncoder
             boolean is_negative = (v < 0);
             if (is_negative)
             {
-                // note that for Integer.MIN_VALUE (0x80000000) the negative
-                // is the same, but that's also the bit pattern we need to
-                // write out - so no worries
                 v = -v;
             }
 
@@ -594,15 +578,12 @@ class ReverseBinaryEncoder
                 myBuffer[offset + 2] = (byte) ((v >>> (7 * 1)) & 0x7f);
                 myBuffer[offset + 3] = (byte) ( v | 0x80);
             }
-            else                                  // 5 bytes - 31 bits used - 0x7fffffff max (Integer.MAX_VALUE)
+            else                                  // 5 bytes - 34 bits available; magnitude is at most 2^31
             {
                 if ((offset -= 5) < 0) {
                     offset = growBuffer(offset);
                 }
 
-                // This is different from the previous if-blocks because we
-                // cannot represent a int with more than 32 bits to perform
-                // the "OR-assignment" (|=).
                 myBuffer[offset]     = (byte) ((v >>> (7 * 4)) & 0x7f);
                 if (is_negative) {
                     myBuffer[offset] |= 0x40;
@@ -840,7 +821,7 @@ class ReverseBinaryEncoder
         writeBytes(mantissaBits);
 
         // Ion stores exponent, BigDecimal uses the negation 'scale' instead
-        int exponent = -bd.scale();
+        long exponent = -(long) bd.scale();
         writeVarInt(exponent);
     }
 
