@@ -2201,6 +2201,138 @@ public class IonReaderContinuableTopLevelBinaryTest {
         reader.close();
     }
 
+    /**
+     * Writes a local symbol table that imports a single shared table named "foo" and declares the given symbols.
+     */
+    private static void writeSymbolTableWithOneImport(
+        _Private_IonRawWriter writer,
+        long version,
+        long maxId,
+        String... symbols
+    ) throws IOException {
+        SymbolTable systemTable = SharedSymbolTable.getSystemSymbolTable(1);
+        writer.addTypeAnnotationSymbol(systemTable.findSymbol("$ion_symbol_table"));
+        writer.stepIn(IonType.STRUCT);
+        writer.setFieldNameSymbol(systemTable.findSymbol("imports"));
+        writer.stepIn(IonType.LIST);
+        writer.stepIn(IonType.STRUCT);
+        writer.setFieldNameSymbol(systemTable.findSymbol("name"));
+        writer.writeString("foo");
+        writer.setFieldNameSymbol(systemTable.findSymbol("version"));
+        writer.writeInt(version);
+        writer.setFieldNameSymbol(systemTable.findSymbol("max_id"));
+        writer.writeInt(maxId);
+        writer.stepOut();
+        writer.stepOut();
+        writer.setFieldNameSymbol(systemTable.findSymbol("symbols"));
+        writer.stepIn(IonType.LIST);
+        for (String symbol : symbols) {
+            writer.writeString(symbol);
+        }
+        writer.stepOut();
+        writer.stepOut();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void symbolTableImportWithVersionLargerThanIntFails(boolean constructFromBytes) throws Exception {
+        reader = readerFor(
+            (writer, out) -> {
+                writeSymbolTableWithOneImport(writer, (1L << 32) + 2, 1, "abc"); // Would be narrowed to version 2.
+                writer.writeSymbolToken(11);
+            },
+            constructFromBytes
+        );
+        assertThrows(IonException.class, () -> reader.next());
+        reader.close();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void symbolTableWithLocalSymbolsThatOverflowMaxIdFails(boolean constructFromBytes) throws Exception {
+        reader = readerFor(
+            (writer, out) -> {
+                // With the 9 system symbols, the imports end at Integer.MAX_VALUE - 1, leaving room for only one
+                // local symbol.
+                writeSymbolTableWithOneImport(writer, 1, Integer.MAX_VALUE - 10, "abc", "def");
+                writer.writeSymbolToken(Integer.MAX_VALUE);
+            },
+            constructFromBytes
+        );
+        assertThrows(IonException.class, () -> reader.next());
+        reader.close();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void appendedLocalSymbolsThatOverflowMaxIdFails(boolean constructFromBytes) throws Exception {
+        reader = readerFor(
+            (writer, out) -> {
+                writeSymbolTableWithOneImport(writer, 1, Integer.MAX_VALUE - 10, "abc");
+                writer.writeSymbolToken(Integer.MAX_VALUE);
+                SymbolTable systemTable = SharedSymbolTable.getSystemSymbolTable(1);
+                writer.addTypeAnnotationSymbol(systemTable.findSymbol("$ion_symbol_table"));
+                writer.stepIn(IonType.STRUCT);
+                writer.setFieldNameSymbol(systemTable.findSymbol("imports"));
+                writer.writeSymbolToken(systemTable.findSymbol("$ion_symbol_table"));
+                writer.setFieldNameSymbol(systemTable.findSymbol("symbols"));
+                writer.stepIn(IonType.LIST);
+                writer.writeString("def");
+                writer.stepOut();
+                writer.stepOut();
+                writer.writeSymbolToken(Integer.MAX_VALUE);
+            },
+            constructFromBytes
+        );
+        assertSequence(
+            next(IonType.SYMBOL), stringValue("abc")
+        );
+        assertThrows(IonException.class, () -> reader.next());
+        reader.close();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void localSymbolWithMaxIntIdCanBeRead(boolean constructFromBytes) throws Exception {
+        reader = readerFor(
+            (writer, out) -> {
+                // With the 9 system symbols, the imports end at Integer.MAX_VALUE - 1.
+                writeSymbolTableWithOneImport(writer, 1, Integer.MAX_VALUE - 10, "abc");
+                writer.writeSymbolToken(Integer.MAX_VALUE);
+            },
+            constructFromBytes
+        );
+        assertSequence(
+            next(IonType.SYMBOL), stringValue("abc"), symbolValue("abc"),
+            next(null)
+        );
+        closeAndCount();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void symbolTableImportWithZeroPaddedMaxIdLargerThanLong(boolean constructFromBytes) throws Exception {
+        reader = readerFor(
+            constructFromBytes,
+            0xEE, 0x9C, // Annotation wrapper, length 28.
+            0x81, 0x83, // $ion_symbol_table
+            0xDE, 0x98, // Struct, length 24.
+            0x86, // imports:
+            0xBE, 0x91, // List, length 17.
+            0xDE, 0x8F, // Struct, length 15.
+            0x84, 0x81, 'a', // name: "a"
+            // max_id: 1, zero-padded to 10 bytes, which is longer than a long.
+            0x88, 0x2A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+            0x87, 0xB2, 0x81, 'x', // symbols: ["x"]
+            0x71, 0x0B // $11 (x)
+        );
+        assertSequence(
+            next(IonType.SYMBOL), stringValue("x"),
+            next(null)
+        );
+        closeAndCount();
+    }
+
     @ParameterizedTest(name = "constructFromBytes={0}")
     @ValueSource(booleans = {true, false})
     public void symbolTableSnapshotImplementsBasicMethods(boolean constructFromBytes) throws Exception {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl;
 
+import com.amazon.ion.IntegerSize;
 import com.amazon.ion.IonCatalog;
 import com.amazon.ion.IonException;
 import com.amazon.ion.IonReader;
@@ -34,9 +35,11 @@ import java.util.NoSuchElementException;
 import static com.amazon.ion.SystemSymbols.IMPORTS_SID;
 import static com.amazon.ion.SystemSymbols.ION;
 import static com.amazon.ion.SystemSymbols.ION_SYMBOL_TABLE_SID;
+import static com.amazon.ion.SystemSymbols.MAX_ID;
 import static com.amazon.ion.SystemSymbols.MAX_ID_SID;
 import static com.amazon.ion.SystemSymbols.NAME_SID;
 import static com.amazon.ion.SystemSymbols.SYMBOLS_SID;
+import static com.amazon.ion.SystemSymbols.VERSION;
 import static com.amazon.ion.SystemSymbols.VERSION_SID;
 import static com.amazon.ion.impl._Private_Utils.safeEquals;
 
@@ -689,8 +692,9 @@ class IonReaderContinuableApplicationBinary extends IonReaderContinuableCoreBina
      * @return a SymbolToken.
      */
     private SymbolToken getSymbolToken(int sid) {
-        int symbolTableSize = localSymbolMaxOffset + firstLocalSymbolId + 1; // +1 because the max ID is 0-indexed.
-        if (sid >= symbolTableSize) {
+        // Note: the max ID may be Integer.MAX_VALUE, so it is not safe to add 1 to it.
+        int maxId = localSymbolMaxOffset + firstLocalSymbolId;
+        if (sid > maxId) {
             throw new UnknownSymbolException(sid);
         }
         String text = getSymbolString(sid, imports, symbols);
@@ -745,6 +749,10 @@ class IonReaderContinuableApplicationBinary extends IonReaderContinuableCoreBina
             }
             if (newSymbols != null) {
                 int numberOfNewSymbols = newSymbols.size();
+                // The local symbol table's max ID (imports' max_id plus the number of local symbols) must fit in an int.
+                if (numberOfNewSymbols > Integer.MAX_VALUE - (firstLocalSymbolId + localSymbolMaxOffset)) {
+                    throw new IonException("Symbol table has a combined max_id that is too large to fit in an int.");
+                }
                 int numberOfAvailableSlots = symbols.length - (localSymbolMaxOffset + 1);
                 int shortfall = numberOfNewSymbols - numberOfAvailableSlots;
                 if (shortfall > 0) {
@@ -861,20 +869,37 @@ class IonReaderContinuableApplicationBinary extends IonReaderContinuableCoreBina
             state = State.READING_SYMBOL_TABLE_IMPORT_STRUCT;
         }
 
+        /**
+         * Reads the current Ion int, throwing if it does not fit in a Java int. A BigInteger is only materialized
+         * when the value may not fit in a long, so zero-padded encodings of small values are still accepted.
+         * @param fieldName the name of the field being read, for use in the error message.
+         * @return the value.
+         */
+        private int intValueExact(String fieldName) {
+            if (getIntegerSize() == IntegerSize.BIG_INTEGER) {
+                BigInteger value = bigIntegerValue();
+                if (value.bitLength() > 31) {
+                    throw new IonException("Found a " + fieldName + " that was too large to fit in an int.");
+                }
+                return value.intValue();
+            }
+            long value = longValue();
+            if (value > Integer.MAX_VALUE || value < Integer.MIN_VALUE) {
+                throw new IonException("Found a " + fieldName + " that was too large to fit in an int.");
+            }
+            return (int) value;
+        }
+
         private void readImportVersion() {
             if (IonReaderContinuableApplicationBinary.super.getType() == IonType.INT && !IonReaderContinuableApplicationBinary.super.isNullValue()) {
-                version = Math.max(1, intValue());
+                version = Math.max(1, intValueExact(VERSION));
             }
             state = State.READING_SYMBOL_TABLE_IMPORT_STRUCT;
         }
 
         private void readImportMaxId() {
             if (IonReaderContinuableApplicationBinary.super.getType() == IonType.INT && !IonReaderContinuableApplicationBinary.super.isNullValue()) {
-                BigInteger value = bigIntegerValue();
-                if (value.bitLength() > 31) {
-                    throw new IonException("Found a max_id that was too large to fit in an int.");
-                }
-                maxId = value.intValue();
+                maxId = intValueExact(MAX_ID);
             }
             state = State.READING_SYMBOL_TABLE_IMPORT_STRUCT;
         }
