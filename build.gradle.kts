@@ -96,6 +96,7 @@ val isReleaseVersion: Boolean = !version.toString().endsWith("SNAPSHOT")
 // Workflows triggered by a new release always have a tag ref.
 val isReleaseWorkflow: Boolean = (System.getenv("GITHUB_REF") ?: "").startsWith("refs/tags/")
 val generatedResourcesDir = layout.buildDirectory.dir("generated/main/resources")
+val javadocOverviewFile = file("src/main/java/com/amazon/ion/overview.html")
 
 sourceSets {
     main {
@@ -385,12 +386,14 @@ tasks {
     }
 
     javadoc {
+        inputs.file(javadocOverviewFile)
         // Suppressing Javadoc warnings is clunky, but there doesn't seem to be any nicer way to do it.
         // https://stackoverflow.com/questions/62894307/option-xdoclintnone-does-not-work-in-gradle-to-ignore-javadoc-warnings
         options {
             this as StandardJavadocDocletOptions
             addBooleanOption("Xdoclint:none", true)
             addStringOption("Xmaxwarns", "1") // best we can do is limit warnings to 1
+            addStringOption("overview", javadocOverviewFile.absolutePath)
             // Stops jquery from being included as a bundled dependency
             this.noIndex(true)
         }
