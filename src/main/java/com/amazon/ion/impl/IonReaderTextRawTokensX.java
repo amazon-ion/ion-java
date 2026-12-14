@@ -94,6 +94,11 @@ final class IonReaderTextRawTokensX
      * into an int
      */
     private int                 _base64_prefetch_stack;
+    /**
+     * set once a group has been padded with '=': the padding marks the end of
+     * the data, so nothing but the closing braces may follow it
+     */
+    private boolean             _base64_terminated;
 
     // This value was chosen somewhat arbitrarily; it can/should be changed if it is found to be insufficient.
     private static final int CONTAINER_STACK_INITIAL_CAPACITY = 16;
@@ -180,6 +185,7 @@ final class IonReaderTextRawTokensX
     public final void tokenIsFinished() {
         _unfinished_token = false;
         _base64_prefetch_count = 0;
+        _base64_terminated = false;
     }
 
     //
@@ -2710,7 +2716,7 @@ final class IonReaderTextRawTokensX
      */
     final int read_base64_bytes_bulk(byte[] dst, int off, int len)
     {
-        if (_base64_prefetch_count > 0) return 0;
+        if (_base64_prefetch_count > 0 || _base64_terminated) return 0;
         return 3 * _stream.decodeBase64Groups(dst, off, len / 3, BASE64_CHAR_TO_BIN);
     }
 
@@ -2750,13 +2756,26 @@ final class IonReaderTextRawTokensX
             // we'll figure how which is which by check the stream for eof
             return UnifiedInputStreamX.EOF;
         }
+        if (_base64_terminated) {
+            error("invalid base64 image - data after the terminator character ['=']");
+        }
 
         int c1 = read_base64_getchar_helper(c);
         int c2 = read_base64_getchar_helper();
         int c3 = read_base64_getchar_helper();
         int c4 = read_base64_getchar_helper();
 
+        // the terminator only pads the final group: a group holding a single data
+        // character encodes no byte at all, and a terminator ahead of a data character
+        // would be decoded as a zero instead of as padding
+        if (c2 == BASE64_EOF || (c3 == BASE64_EOF && c4 != BASE64_EOF)) {
+            error("invalid base64 image - misplaced terminator character ['=']");
+        }
+
         int b1, len = decode_base64_length(c1, c2, c3, c4);
+        if (len < 3) {
+            _base64_terminated = true;
+        }
 
         _base64_prefetch_stack = 0;
         _base64_prefetch_count = len - 1;
