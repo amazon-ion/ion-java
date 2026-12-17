@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion;
 
 import static com.amazon.ion.impl._Private_Utils.safeEquals;
@@ -1066,7 +1053,7 @@ public final class Timestamp
                 break;
             }
             pos = END_OF_SECONDS + 1;
-            while (length > pos && Character.isDigit(in.charAt(pos))) {
+            while (length > pos && IonTextUtils.isDigit(in.charAt(pos), 10)) {
                 pos++;
             }
             if (pos <= END_OF_SECONDS + 1) {
@@ -1127,8 +1114,12 @@ public final class Timestamp
                     throw fail(in, "missing local offset");
             }
             offset = null;
+            // The date-only forms end with the "T" that was found above; the
+            // forms that reach here through an offset have already moved past
+            // their last character.
+            pos++;
         }
-        if (length > (pos + 1) && !isValidFollowChar(in.charAt(pos + 1)))
+        if (length > pos && !isValidFollowChar(in.charAt(pos)))
         {
             throw fail(in, "invalid excess characters");
         }
@@ -1152,7 +1143,7 @@ public final class Timestamp
 
         for (ii=start; ii<end; ii++) {
             char c = in.charAt(ii);
-            if (!Character.isDigit(c)) {
+            if (!IonTextUtils.isDigit(c, 10)) {
                 // FIXME this will give incorrect message if c is a surrogate
                 throw fail(in,
                            field + " has non-digit character "
@@ -1171,7 +1162,7 @@ public final class Timestamp
             }
         }
         // Otherwise make sure we don't have too many digits.
-        else if (ii < in.length() && Character.isDigit(in.charAt(ii))) {
+        else if (ii < in.length() && IonTextUtils.isDigit(in.charAt(ii), 10)) {
             throw fail(in,
                        field + " requires " + length + " digits but has more");
         }
@@ -1180,24 +1171,7 @@ public final class Timestamp
     }
 
     private static boolean isValidFollowChar(char c) {
-        switch (c) {
-        default:
-            return false;
-        case '{':
-        case '}':
-        case '[':
-        case ']':
-        case '(':
-        case ')':
-        case ',':
-        case '\"':
-        case '\'':
-        case '\\':
-        case '\t':
-        case '\n':
-        case '\r':
-            return true;
-        }
+        return IonTextUtils.isNumericStop(c);
     }
 
     /**

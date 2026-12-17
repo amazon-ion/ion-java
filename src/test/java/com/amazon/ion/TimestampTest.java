@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion;
 
 import static com.amazon.ion.Decimal.NEGATIVE_ZERO;
@@ -437,6 +424,35 @@ public class TimestampTest
     public void testDateWithSlashes()
     {
         badValue("2007/02/21");
+    }
+
+    @Test
+    public void testBadFollowChars()
+    {
+        badValue("2000-01-01T00:00Zx");
+        badValue("2000-01-01T00:00:00Z!");
+        badValue("2000-01-01T00:00:00.5Zq");
+        badValue("2000-01-01T00:00+01:00x");
+
+        // A backslash does not terminate a timestamp.
+        badValue("2000-01-01T00:00Z\\");
+        badValue("2007T\\");
+
+        // Whitespace does.
+        assertEquals(Timestamp.valueOf("2007T"), Timestamp.valueOf("2007T "));
+        assertEquals(Timestamp.valueOf("2000-01-01T00:00Z"),
+                     Timestamp.valueOf("2000-01-01T00:00Z "));
+        assertNull(Timestamp.valueOf("null.timestamp "));
+    }
+
+    @Test
+    public void testNonAsciiDigits()
+    {
+        // Arabic-Indic and Devanagari digits are not Ion digits.
+        badValue("100\u0660T");
+        badValue("100\u0660-01-01T00:00Z");
+        badValue("200\u0966T");
+        badValue("2000-01-01T00:00:00.\u0660Z");
     }
 
 
