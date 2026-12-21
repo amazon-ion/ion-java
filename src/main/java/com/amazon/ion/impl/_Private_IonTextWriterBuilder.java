@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl;
 
 import static com.amazon.ion.impl._Private_Utils.initialSymtab;
@@ -126,19 +113,19 @@ public class _Private_IonTextWriterBuilder
 
         b.withMinimalSystemData();
 
-        _blob_as_string      = true;
-        _clob_as_string      = true;
+        b._blob_as_string      = true;
+        b._clob_as_string      = true;
         // datagramAsList    = true; // TODO
-        _decimal_as_float    = true;
-        _float_nan_and_inf_as_null = true;
-        _sexp_as_list        = true;
-        _skip_annotations    = true;
+        b._decimal_as_float    = true;
+        b._float_nan_and_inf_as_null = true;
+        b._sexp_as_list        = true;
+        b._skip_annotations    = true;
         // skipSystemValues  = true; // TODO
-        _string_as_json      = true;
-        _symbol_as_string    = true;
-        _timestamp_as_string = true;  // TODO different from Printer
-        _timestamp_as_millis = false;
-        _untyped_nulls       = true;
+        b._string_as_json      = true;
+        b._symbol_as_string    = true;
+        b._timestamp_as_string = true;  // TODO different from Printer
+        b._timestamp_as_millis = false;
+        b._untyped_nulls       = true;
 
         return b;
     }
