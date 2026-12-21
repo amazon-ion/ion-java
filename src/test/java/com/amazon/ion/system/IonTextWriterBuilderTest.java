@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.system;
 
 import static com.amazon.ion.SystemSymbols.ION_1_0;
@@ -433,5 +420,40 @@ public class IonTextWriterBuilderTest
         IonTextWriterBuilder b2 = b.immutable();
         assertEquals(99, b2.getLongStringThreshold());
         b2.setLongStringThreshold(80);
+    }
+
+    //-------------------------------------------------------------------------
+
+    private static String writeAnnotatedSymbol(IonTextWriterBuilder b)
+        throws IOException
+    {
+        StringBuilder out = new StringBuilder();
+        IonWriter writer = b.build(out);
+        writer.addTypeAnnotation("ann");
+        writer.writeSymbol("foo");
+        writer.close();
+        return out.toString();
+    }
+
+    @Test
+    public void testJsonDowngrade()
+        throws IOException
+    {
+        IonTextWriterBuilder b = IonTextWriterBuilder.standard();
+        assertEquals("ann::foo", writeAnnotatedSymbol(b));
+
+        // Test with...() on mutable builder
+
+        IonTextWriterBuilder b2 = b.withJsonDowngrade();
+        assertSame(b, b2);
+        assertEquals("\"foo\"", writeAnnotatedSymbol(b2));
+
+        // Test with...() on immutable builder
+
+        IonTextWriterBuilder b3 = IonTextWriterBuilder.standard().immutable();
+        IonTextWriterBuilder b4 = b3.withJsonDowngrade();
+        assertNotSame(b3, b4);
+        assertEquals("\"foo\"", writeAnnotatedSymbol(b4));
+        assertEquals("ann::foo", writeAnnotatedSymbol(b3));
     }
 }
