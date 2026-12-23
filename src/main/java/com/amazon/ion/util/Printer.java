@@ -942,13 +942,13 @@ public class Printer
                 final int significantDigits = unscaledText.length();
 
                 final int scale = decimal.scale();
-                final int exponent = -scale;
+                final long exponent = -(long) scale;
 
                 if (myOptions.decimalAsFloat)
                 {
                     myOut.append(unscaledText);
                     myOut.append('e');
-                    myOut.append(Integer.toString(exponent));
+                    myOut.append(Long.toString(exponent));
                 }
                 else if (exponent == 0)
                 {
@@ -990,7 +990,7 @@ public class Printer
                     // rightmost zeros, because that would alter the precision.
                     myOut.append(unscaledText);
                     myOut.append('d');
-                    myOut.append(Integer.toString(exponent));
+                    myOut.append(Long.toString(exponent));
                 }
             }
         }

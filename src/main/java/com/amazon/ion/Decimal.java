@@ -291,7 +291,7 @@ public class Decimal
     public static Decimal valueOf(String val)
     {
         boolean negative = val.startsWith("-");
-        Decimal ibd = new Decimal(val);
+        Decimal ibd = parseDecimal(val);
         if (negative && ibd.signum() == 0)
         {
             ibd = new NegativeZero(ibd.scale());
@@ -308,6 +308,44 @@ public class Decimal
             ibd = new NegativeZero(ibd.scale(), mc);
         }
         return ibd;
+    }
+
+
+    /**
+     * Parses {@code val} with {@link BigDecimal#BigDecimal(String)}. Before JDK 19 that constructor rejects an
+     * exponent whose resulting scale fits in an int but whose negation does not, such as {@code 1e2147483648}
+     * (scale {@link Integer#MIN_VALUE}, JDK-8233760). For those inputs the coefficient and exponent are parsed
+     * separately and combined into the same scale that JDK 19 and later produce.
+     */
+    private static Decimal parseDecimal(String val)
+    {
+        try
+        {
+            return new Decimal(val);
+        }
+        catch (NumberFormatException e)
+        {
+            int marker = Math.max(val.lastIndexOf('e'), val.lastIndexOf('E'));
+            if (marker < 0)
+            {
+                throw e;
+            }
+            try
+            {
+                BigDecimal coefficient = new BigDecimal(val.substring(0, marker));
+                long exponent = Long.parseLong(val.substring(marker + 1));
+                long scale = Math.subtractExact((long) coefficient.scale(), exponent);
+                if (scale < Integer.MIN_VALUE || scale > Integer.MAX_VALUE)
+                {
+                    throw e;
+                }
+                return new Decimal(coefficient.unscaledValue(), (int) scale);
+            }
+            catch (NumberFormatException | ArithmeticException ignored)
+            {
+                throw e;
+            }
+        }
     }
 
 
