@@ -742,13 +742,13 @@ public final class _Private_IonTextAppender
         final int significantDigits = unscaledText.length();
 
         final int scale = value.scale();
-        final int exponent = -scale;
+        final long exponent = -(long) scale;
 
         if (_options._decimal_as_float)
         {
             appendAscii(unscaledText);
             appendAscii('e');
-            appendAscii(Integer.toString(exponent));
+            appendAscii(Long.toString(exponent));
         }
         else if (exponent == 0)
         {
@@ -788,7 +788,7 @@ public final class _Private_IonTextAppender
             // rightmost zeros, because that would alter the precision.
             appendAscii(unscaledText);
             appendAscii('d');
-            appendAscii(Integer.toString(exponent));
+            appendAscii(Long.toString(exponent));
         }
     }
 

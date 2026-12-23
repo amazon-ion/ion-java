@@ -15,7 +15,10 @@
 
 package com.amazon.ion;
 
+import com.amazon.ion.system.IonTextWriterBuilder;
+import com.amazon.ion.util.Printer;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import org.junit.Test;
 
 
@@ -347,6 +350,50 @@ public class DecimalTest
         IonDecimal value = decimal("1.23");
         value.setValue(123);
         checkDecimal(123, 0, value.bigDecimalValue());
+    }
+
+    @Test
+    public void testReadExtremeExponents()
+    {
+        checkDecimal(1, Integer.MIN_VALUE, decimal("1d2147483648").bigDecimalValue());
+        checkDecimal(1, Integer.MIN_VALUE, decimal("1d+2147483648").bigDecimalValue());
+        checkDecimal(-1, Integer.MIN_VALUE, decimal("-1d2147483648").bigDecimalValue());
+        checkDecimal(10, Integer.MIN_VALUE, decimal("1.0d2147483649").bigDecimalValue());
+        checkDecimal(1, Integer.MAX_VALUE, decimal("1d-2147483647").bigDecimalValue());
+        testNegativeZero(Integer.MIN_VALUE, decimal("-0d2147483648"));
+    }
+
+    @Test(expected = IonException.class)
+    public void testReadExponentBeyondScaleRange()
+    {
+        decimal("1d2147483649");
+    }
+
+    @Test
+    public void testWriteExtremeExponents() throws Exception
+    {
+        BigDecimal minScale = new BigDecimal(BigInteger.ONE, Integer.MIN_VALUE);
+        BigDecimal maxScale = new BigDecimal(BigInteger.ONE, Integer.MAX_VALUE);
+
+        StringBuilder text = new StringBuilder();
+        try (IonWriter writer = IonTextWriterBuilder.standard().build(text))
+        {
+            writer.writeDecimal(minScale);
+            writer.writeDecimal(minScale.negate());
+            writer.writeDecimal(maxScale);
+        }
+        assertEquals("1d2147483648 -1d2147483648 1d-2147483647", text.toString());
+
+        IonDatagram values = loader().load(text.toString());
+        assertEquals(minScale, ((IonDecimal) values.get(0)).bigDecimalValue());
+        assertEquals(minScale.negate(), ((IonDecimal) values.get(1)).bigDecimalValue());
+        assertEquals(maxScale, ((IonDecimal) values.get(2)).bigDecimalValue());
+
+        IonDecimal value = system().newDecimal(minScale);
+        assertEquals("1d2147483648", value.toString());
+        StringBuilder printed = new StringBuilder();
+        new Printer().print(value, printed);
+        assertEquals("1d2147483648", printed.toString());
     }
 
     @Test
