@@ -99,7 +99,7 @@ public class IonTextUtils
         case '(':  case ')':
         case ',':
         case '\"': case '\'':
-        case ' ':  case '\t':  case '\n':  case '\r':  // Whitespace
+        case ' ':  case '\t':  case '\u000B':  case '\f':  case '\n':  case '\r':  // Whitespace
         // case '/': // we check start of comment in the caller where we
         //              can peek ahead for the following slash or asterisk
             return true;

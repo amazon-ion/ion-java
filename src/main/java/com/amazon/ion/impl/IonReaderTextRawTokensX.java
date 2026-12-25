@@ -843,6 +843,8 @@ final class IonReaderTextRawTokensX
             switch (c) {
             case ' ':
             case '\t':
+            case '\u000B': // vertical tab
+            case '\f':
             // new line normalization and counting is handled in read_char
             case CharacterSequence.CHAR_SEQ_NEWLINE_SEQUENCE_1:
             case CharacterSequence.CHAR_SEQ_NEWLINE_SEQUENCE_2:
@@ -925,6 +927,8 @@ final class IonReaderTextRawTokensX
                 break loop;
             case ' ':
             case '\t':
+            case '\u000B': // vertical tab
+            case '\f':
             // new line normalization and counting is handled in read_char
             case CharacterSequence.CHAR_SEQ_NEWLINE_SEQUENCE_1:
             case CharacterSequence.CHAR_SEQ_NEWLINE_SEQUENCE_2:
@@ -2742,7 +2746,7 @@ final class IonReaderTextRawTokensX
         for (;;) {
             c = _stream.read();
             if (c > ' ') break;
-            if (c == ' ' || c == '\t') continue;
+            if (c == ' ' || c == '\t' || c == '\u000B' || c == '\f') continue;
             if (c == '\r' || c == '\n') { line_count(c); continue; }
             break;
         }
@@ -2795,7 +2799,7 @@ final class IonReaderTextRawTokensX
         for (;;) {
             c = _stream.read();
             if (c > ' ') break;
-            if (c == ' ' || c == '\t') continue;
+            if (c == ' ' || c == '\t' || c == '\u000B' || c == '\f') continue;
             if (c == '\r' || c == '\n') { line_count(c); continue; }
             break;
         }
