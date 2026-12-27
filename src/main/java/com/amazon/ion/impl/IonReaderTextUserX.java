@@ -129,16 +129,28 @@ class IonReaderTextUserX
                     if (_annotation_count == 0)
                     {
                         // $ion_1_0 is read as an IVM only if it is not annotated
+                        // and is written as an unquoted identifier; a quoted
+                        // symbol or a $<digits> symbol ID with the same text is
+                        // an ordinary symbol value.
+                        boolean markerSyntax =
+                            _scanner.getToken() == IonTokenConstsX.TOKEN_SYMBOL_IDENTIFIER
+                            && _value_keyword != IonTokenConstsX.KEYWORD_sid;
                         String version = symbolValue().getText();
                         if (isIonVersionMarker(version))
                         {
-                            if (ION_1_0.equals(version))
+                            if (!markerSyntax)
                             {
-                                if (_value_keyword != IonTokenConstsX.KEYWORD_sid)
+                                // $ion_1_0 stays a no-op however it is spelled,
+                                // but only a marker resets the symbol table.
+                                if (ION_1_0.equals(version))
                                 {
-                                    symbol_table_reset();
-                                    push_symbol_table(_system_symtab);
+                                    _has_next_called = false;
                                 }
+                            }
+                            else if (ION_1_0.equals(version))
+                            {
+                                symbol_table_reset();
+                                push_symbol_table(_system_symtab);
                                 _has_next_called = false;
                             }
                             else
