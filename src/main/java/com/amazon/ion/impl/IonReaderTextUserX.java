@@ -117,7 +117,7 @@ class IonReaderTextUserX
             if (_value_type != null && !isNullValue() && IonType.DATAGRAM.equals(getContainerType())) {
                 switch (_value_type) {
                 case STRUCT:
-                    if (_annotation_count > 0 && ION_SYMBOL_TABLE.equals(_annotations[0].getText())) {
+                    if (_annotation_count > 0 && ION_SYMBOL_TABLE.equals(annotationText(_annotations[0]))) {
                         _symbols = _lstFactory.newLocalSymtab(_catalog,
                                                               this,
                                                               true);
@@ -204,6 +204,22 @@ class IonReaderTextUserX
 
     private static boolean isDigit(char c) {
         return c >= '0' && c <= '9';
+    }
+
+    /**
+     * Retrieves the text of the given annotation, resolving it through the symbol table currently in scope when the
+     * annotation was written as a symbol ID. Symbols are equivalent when their text is equivalent, so an annotation
+     * written as $3 denotes $ion_symbol_table just as the identifier does.
+     *
+     * @return the annotation's text, or null if its symbol ID has unknown text.
+     */
+    private String annotationText(SymbolToken annotation)
+    {
+        String text = annotation.getText();
+        if (text == null && annotation.getSid() > 0) {
+            text = _symbols.findKnownSymbol(annotation.getSid());
+        }
+        return text;
     }
 
     private final void symbol_table_reset()

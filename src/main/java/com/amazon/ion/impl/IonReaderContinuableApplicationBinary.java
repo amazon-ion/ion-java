@@ -671,6 +671,30 @@ class IonReaderContinuableApplicationBinary extends IonReaderContinuableCoreBina
     }
 
     /**
+     * Determines whether the given symbol ID denotes `$ion_symbol_table`. Symbols are equivalent when their text is
+     * equivalent, so a symbol ID that the symbol table currently in scope maps to the text `$ion_symbol_table`
+     * denotes the same symbol as SID 3.
+     * @param sid a symbol ID.
+     * @return true if the symbol ID denotes `$ion_symbol_table`; otherwise, false.
+     */
+    private boolean isIonSymbolTable(int sid) {
+        if (sid == ION_SYMBOL_TABLE_SID) {
+            return true;
+        }
+        if (sid < 0) {
+            return false;
+        }
+        String text;
+        if (sid < firstLocalSymbolId) {
+            text = imports.findKnownSymbol(sid);
+        } else {
+            int localSymbolOffset = sid - firstLocalSymbolId;
+            text = localSymbolOffset > localSymbolMaxOffset ? null : symbols[localSymbolOffset];
+        }
+        return SystemSymbols.ION_SYMBOL_TABLE.equals(text);
+    }
+
+    /**
      * Retrieves the String text for the given symbol ID.
      * @param sid a symbol ID.
      * @return a String.
@@ -795,7 +819,7 @@ class IonReaderContinuableApplicationBinary extends IonReaderContinuableCoreBina
         }
 
         private void preparePossibleAppend() {
-            if (symbolValueId() != ION_SYMBOL_TABLE_SID) {
+            if (!isIonSymbolTable(symbolValueId())) {
                 resetSymbolTable();
             }
             state = State.ON_SYMBOL_TABLE_FIELD;
@@ -1046,7 +1070,7 @@ class IonReaderContinuableApplicationBinary extends IonReaderContinuableCoreBina
         peekIndex = annotationSequenceMarker.startIndex;
         int sid = minorVersion == 0 ? readVarUInt_1_0() : readVarUInt_1_1();
         peekIndex = savedPeekIndex;
-        return ION_SYMBOL_TABLE_SID == sid;
+        return isIonSymbolTable(sid);
     }
 
     /**

@@ -2130,6 +2130,75 @@ public class IonReaderContinuableTopLevelBinaryTest {
 
     @ParameterizedTest(name = "constructFromBytes={0}")
     @ValueSource(booleans = {true, false})
+    public void structAnnotatedWithLocalSymbolDenotingIonSymbolTableIsASymbolTable(boolean constructFromBytes) throws Exception {
+        reader = readerFor(
+            (writer, out) -> {
+                SymbolTable systemTable = SharedSymbolTable.getSystemSymbolTable(1);
+                int firstLocalSid = systemTable.getMaxId() + 1;
+                writer.addTypeAnnotationSymbol(systemTable.findSymbol(SystemSymbols.ION_SYMBOL_TABLE));
+                writer.stepIn(IonType.STRUCT);
+                writer.setFieldNameSymbol(systemTable.findSymbol(SystemSymbols.SYMBOLS));
+                writer.stepIn(IonType.LIST);
+                writer.writeString(SystemSymbols.ION_SYMBOL_TABLE);
+                writer.stepOut();
+                writer.stepOut();
+                // The first local symbol has the text `$ion_symbol_table`, so this struct is a symbol table too.
+                writer.addTypeAnnotationSymbol(firstLocalSid);
+                writer.stepIn(IonType.STRUCT);
+                writer.setFieldNameSymbol(systemTable.findSymbol(SystemSymbols.SYMBOLS));
+                writer.stepIn(IonType.LIST);
+                writer.writeString("injected");
+                writer.stepOut();
+                writer.stepOut();
+                writer.writeSymbolToken(firstLocalSid);
+            },
+            constructFromBytes
+        );
+        assertEquals(IonType.SYMBOL, reader.next());
+        assertEquals("injected", reader.stringValue());
+        assertNull(reader.next());
+        reader.close();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void importsFieldWithLocalSymbolDenotingIonSymbolTableAppends(boolean constructFromBytes) throws Exception {
+        reader = readerFor(
+            (writer, out) -> {
+                SymbolTable systemTable = SharedSymbolTable.getSystemSymbolTable(1);
+                int firstLocalSid = systemTable.getMaxId() + 1;
+                writer.addTypeAnnotationSymbol(systemTable.findSymbol(SystemSymbols.ION_SYMBOL_TABLE));
+                writer.stepIn(IonType.STRUCT);
+                writer.setFieldNameSymbol(systemTable.findSymbol(SystemSymbols.SYMBOLS));
+                writer.stepIn(IonType.LIST);
+                writer.writeString(SystemSymbols.ION_SYMBOL_TABLE);
+                writer.stepOut();
+                writer.stepOut();
+                writer.addTypeAnnotationSymbol(systemTable.findSymbol(SystemSymbols.ION_SYMBOL_TABLE));
+                writer.stepIn(IonType.STRUCT);
+                // The first local symbol has the text `$ion_symbol_table`, so this is an append.
+                writer.setFieldNameSymbol(systemTable.findSymbol(SystemSymbols.IMPORTS));
+                writer.writeSymbolToken(firstLocalSid);
+                writer.setFieldNameSymbol(systemTable.findSymbol(SystemSymbols.SYMBOLS));
+                writer.stepIn(IonType.LIST);
+                writer.writeString("appended");
+                writer.stepOut();
+                writer.stepOut();
+                writer.writeSymbolToken(firstLocalSid);
+                writer.writeSymbolToken(firstLocalSid + 1);
+            },
+            constructFromBytes
+        );
+        assertEquals(IonType.SYMBOL, reader.next());
+        assertEquals(SystemSymbols.ION_SYMBOL_TABLE, reader.stringValue());
+        assertEquals(IonType.SYMBOL, reader.next());
+        assertEquals("appended", reader.stringValue());
+        assertNull(reader.next());
+        reader.close();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
     public void symbolTableImportsWithCombinedMaxIdLargerThanIntFails(boolean constructFromBytes) throws Exception {
         reader = readerFor(
             (writer, out) -> {
