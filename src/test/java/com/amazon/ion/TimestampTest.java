@@ -910,12 +910,33 @@ public class TimestampTest
     }
 
     @Test
+    public void utcFieldsRejectInvalidLocalOffsets() {
+        for (Precision precision : new Precision[] { MINUTE, SECOND, FRACTION }) {
+            for (int offset : new int[] { -1440, 1440, Integer.MIN_VALUE, Integer.MAX_VALUE }) {
+                assertThrows(IllegalArgumentException.class, () ->
+                    Timestamp.createFromUtcFields(precision, 1970, 1, 1, 0, 0, 0, null, offset));
+            }
+        }
+    }
+
+    @Test
+    public void coarsePrecisionIgnoresLocalOffset() {
+        for (Precision precision : new Precision[] { YEAR, MONTH, DAY }) {
+            Timestamp ts = Timestamp.createFromUtcFields(
+                precision, 1970, 1, 1, 0, 0, 0, null, Integer.MAX_VALUE);
+            assertEquals(UNKNOWN_OFFSET, ts.getLocalOffset());
+            assertSame(ts, ts.withLocalOffset(Integer.MIN_VALUE));
+        }
+    }
+
+    @Test
     public void localOffsetLimitsPreserveInstant() {
         for (Integer offset : new Integer[] { -1439, 1439, UTC_OFFSET, UNKNOWN_OFFSET }) {
             Timestamp ts = Timestamp.forMillis(0, offset);
             assertEquals(0L, ts.getMillis());
             assertEquals(offset, ts.getLocalOffset());
             assertEquals(ts, Timestamp.valueOf(ts.toString()));
+            assertEquals(ts, ts.clone());
         }
     }
 
