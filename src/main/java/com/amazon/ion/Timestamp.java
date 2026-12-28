@@ -255,6 +255,14 @@ public final class Timestamp
         return (byte) (is_leap ? LEAP_DAYS_IN_MONTH[month] : NORMAL_DAYS_IN_MONTH[month]);
     }
 
+    private static void checkOffset(int offset)
+    {
+        // Ion offsets have an hour between 00 and 23 and a minute between 00 and 59.
+        if (offset <= -24 * 60 || offset >= 24 * 60) {
+            throw new IllegalArgumentException("bad offset " + offset);
+        }
+    }
+
     /**
      * Applies the local time zone offset from UTC to the applicable time field
      * values. Depending on the local time zone offset, adjustments
@@ -266,9 +274,7 @@ public final class Timestamp
     private void apply_offset(int offset)
     {
         if (offset == 0) return;
-        if (offset < -24*60 || offset > 24*60) {
-            throw new IllegalArgumentException("bad offset " + offset);
-        }
+        checkOffset(offset);
         // To convert _to_ UTC you must SUBTRACT the local offset
         offset = -offset;
         byte hour_offset = (byte) (offset / 60);
@@ -341,8 +347,14 @@ public final class Timestamp
      * on the mobile Java platform (which has Date but does not have Calendar).
      */
     @SuppressWarnings("deprecation")
-    private void set_fields_from_millis(long millis)
+    private void set_fields_from_millis(long millis, Integer localOffset)
     {
+        // The instant is already in UTC. Validate the supplied offset without applying it.
+        if (localOffset != null) {
+            checkOffset(localOffset);
+        }
+        _offset = localOffset;
+
         if(millis < MINIMUM_TIMESTAMP_IN_MILLIS){
             throw new IllegalArgumentException("year is less than 1");
         }
@@ -627,6 +639,8 @@ public final class Timestamp
 
         if (shouldApplyOffset && offset != null) {
             apply_offset(offset);
+        } else if (_offset != null) {
+            checkOffset(_offset);
         }
     }
 
@@ -762,7 +776,7 @@ public final class Timestamp
         }
         // quick handle integral zero
         long ms = isIntegralZero(millis) ? 0 : millis.longValue();
-        set_fields_from_millis(ms);
+        set_fields_from_millis(ms, localOffset);
 
         switch (precision)
         {
@@ -779,7 +793,6 @@ public final class Timestamp
             case FRACTION:
         }
 
-        _offset = localOffset;
         // The given BigDecimal may contain greater than milliseconds precision, which is the maximum precision that
         // a Calendar can handle. Set the _fraction here so that extra precision (if any) is not lost.
         // However, don't set the fraction if the given BigDecimal does not have precision at least to the tenth of
@@ -844,7 +857,7 @@ public final class Timestamp
         // quick handle integral zero
         long ms = isIntegralZero(millis) ? 0 : millis.longValue();
 
-        set_fields_from_millis(ms);
+        set_fields_from_millis(ms, localOffset);
 
         int scale = millis.scale();
         if (scale <= -3) {
@@ -857,7 +870,6 @@ public final class Timestamp
             this._fraction = secs.subtract(secsDown);
             this._precision = checkFraction(Precision.SECOND, _fraction);
         }
-        this._offset = localOffset;
     }
 
     private BigDecimal fastRoundZeroFloor(final BigDecimal decimal) {
@@ -903,15 +915,13 @@ public final class Timestamp
         if(millis < MINIMUM_TIMESTAMP_IN_MILLIS || millis >= MAXIMUM_TIMESTAMP_IN_MILLIS) {
             throwTimestampOutOfRangeError(millis);
         }
-        this.set_fields_from_millis(millis);
+        this.set_fields_from_millis(millis, localOffset);
 
         // fractional seconds portion
         BigDecimal secs = BigDecimal.valueOf(millis).movePointLeft(3);
         BigDecimal secsDown = secs.setScale(0, RoundingMode.FLOOR);
         this._fraction = secs.subtract(secsDown);
         this._precision = checkFraction(Precision.SECOND, _fraction);
-
-        this._offset = localOffset;
     }
 
 
