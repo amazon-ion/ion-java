@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion;
 
 import static com.amazon.ion.SymbolTable.UNKNOWN_SYMBOL_ID;
@@ -251,5 +238,51 @@ public class SymbolTest
     public void rejectsUnsupportedVersion_1234_0()
     {
         system().singleValue("$ion_1234_0");
+    }
+
+    @Test
+    public void quotedVersionMarkerDoesNotResetSymbolTable()
+        throws Exception
+    {
+        String append =
+            " $ion_symbol_table::{imports:$ion_symbol_table, symbols:[\"c\"]} $10";
+        String symbols = "$ion_symbol_table::{symbols:[\"a\",\"b\"]}";
+
+        IonDatagram dg = values(symbols + " '$ion_1_0'" + append);
+        assertEquals(1, dg.size());
+        checkSymbol("a", dg.get(0));
+
+        dg = values(symbols + " $2" + append);
+        assertEquals(1, dg.size());
+        checkSymbol("a", dg.get(0));
+
+        // An unquoted marker is an IVM, so the append has nothing to extend.
+        dg = values(symbols + " $ion_1_0" + append);
+        assertEquals(1, dg.size());
+        checkSymbol("c", dg.get(0));
+    }
+
+    @Test
+    public void quotedVersionMarkerIsANoOp()
+        throws Exception
+    {
+        assertEquals(0, values("'$ion_1_0'").size());
+        assertEquals(0, values("$ion_symbol_table::{symbols:[\"$ion_1_0\"]} $10").size());
+    }
+
+    @Test
+    public void acceptsQuotedUnsupportedVersion()
+    {
+        checkSymbol("$ion_0_0", oneValue("'$ion_0_0'"));
+        checkSymbol("$ion_1_1", oneValue("'$ion_1_1'"));
+        checkSymbol("$ion_2_0", oneValue("'$ion_2_0'"));
+        checkSymbol("$ion_1234_0", oneValue("'$ion_1234_0'"));
+    }
+
+    @Test
+    public void acceptsSidDenotedUnsupportedVersion()
+    {
+        checkSymbol("$ion_2_0",
+                    oneValue("$ion_symbol_table::{symbols:[\"$ion_2_0\"]} $10"));
     }
 }
