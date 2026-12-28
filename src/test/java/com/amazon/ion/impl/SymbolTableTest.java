@@ -1451,6 +1451,39 @@ public class SymbolTableTest
         checkInt(12, v);
     }
 
+    /**
+     * A symbol written as a symbol ID denotes the same symbol as the equivalent identifier, so a struct annotated
+     * with $3 is a local symbol table.
+     */
+    @Test
+    public void testSidDenotedSymbolTableAnnotation()
+    {
+        final int local1id = systemMaxId() + 1;
+
+        read("$" + SystemSymbols.ION_SYMBOL_TABLE_SID + "::{symbols:['''local1''']} $" + local1id);
+
+        assertEquals(IonType.SYMBOL, in.next());
+        assertEquals("local1", in.stringValue());
+        assertNull(in.next());
+    }
+
+    /**
+     * The same holds for a local symbol whose text is $ion_symbol_table.
+     */
+    @Test
+    public void testLocalSidDenotedSymbolTableAnnotation()
+    {
+        final int local1id = systemMaxId() + 1;
+
+        read(LocalSymbolTablePrefix + "{symbols:['''" + ION_SYMBOL_TABLE + "''']}" +
+             " $" + local1id + "::{symbols:['''local1''']}" +
+             " $" + local1id);
+
+        assertEquals(IonType.SYMBOL, in.next());
+        assertEquals("local1", in.stringValue());
+        assertNull(in.next());
+    }
+
     @Test
     public void testSymbolTableOnNonStruct()
     {
