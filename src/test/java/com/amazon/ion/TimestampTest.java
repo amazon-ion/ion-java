@@ -31,6 +31,7 @@ import static com.amazon.ion.Timestamp.Precision.MONTH;
 import static com.amazon.ion.Timestamp.Precision.SECOND;
 import static com.amazon.ion.Timestamp.Precision.YEAR;
 import static com.amazon.ion.impl._Private_Utils.UTC;
+import static org.junit.Assert.assertThrows;
 
 import com.amazon.ion.Timestamp.Precision;
 
@@ -886,20 +887,58 @@ public class TimestampTest
     }
 
     @Test
-    @Ignore("https://github.com/amazon-ion/ion-java/issues/303")
-    public void forEpochSecondTesOffsetTooLow() {
+    public void forEpochSecondTestOffsetTooLow() {
         thrown.expect(IllegalArgumentException.class);
         Timestamp.forEpochSecond(0, 0, -24 * 60);
     }
 
     @Test
-    @Ignore("https://github.com/amazon-ion/ion-java/issues/303")
     public void forEpochSecondTestOffsetTooHigh() {
         thrown.expect(IllegalArgumentException.class);
         Timestamp.forEpochSecond(0, 0, 24 * 60);
     }
 
+    @Test
+    public void rejectInvalidLocalOffsets() {
+        Timestamp epoch = Timestamp.forMillis(0, UTC_OFFSET);
+        for (int offset : new int[] { -1440, 1440, Integer.MIN_VALUE, Integer.MAX_VALUE }) {
+            assertThrows(IllegalArgumentException.class, () -> Timestamp.forMillis(0, offset));
+            assertThrows(IllegalArgumentException.class, () -> Timestamp.forMillis(BigDecimal.ZERO, offset));
+            assertThrows(IllegalArgumentException.class, () -> epoch.withLocalOffset(offset));
+            assertThrows(IllegalArgumentException.class, () -> Timestamp.forMinute(1970, 1, 1, 0, 0, offset));
+        }
+    }
 
+    @Test
+    public void utcFieldsRejectInvalidLocalOffsets() {
+        for (Precision precision : new Precision[] { MINUTE, SECOND, FRACTION }) {
+            for (int offset : new int[] { -1440, 1440, Integer.MIN_VALUE, Integer.MAX_VALUE }) {
+                assertThrows(IllegalArgumentException.class, () ->
+                    Timestamp.createFromUtcFields(precision, 1970, 1, 1, 0, 0, 0, null, offset));
+            }
+        }
+    }
+
+    @Test
+    public void coarsePrecisionIgnoresLocalOffset() {
+        for (Precision precision : new Precision[] { YEAR, MONTH, DAY }) {
+            Timestamp ts = Timestamp.createFromUtcFields(
+                precision, 1970, 1, 1, 0, 0, 0, null, Integer.MAX_VALUE);
+            assertEquals(UNKNOWN_OFFSET, ts.getLocalOffset());
+            assertSame(ts, ts.withLocalOffset(Integer.MIN_VALUE));
+        }
+    }
+
+    @Test
+    public void localOffsetLimitsPreserveInstant() {
+        for (Integer offset : new Integer[] { -1439, 1439, UTC_OFFSET, UNKNOWN_OFFSET }) {
+            Timestamp ts = Timestamp.forMillis(0, offset);
+            assertEquals(0L, ts.getMillis());
+            assertEquals(offset, ts.getLocalOffset());
+            assertEquals(ts, Timestamp.valueOf(ts.toString()));
+            assertEquals(ts, ts.clone());
+        }
+    }
 
     /** Test for {@link Timestamp#Timestamp(BigDecimal, Integer)} */
     @Test

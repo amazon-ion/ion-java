@@ -255,6 +255,22 @@ public final class Timestamp
         return (byte) (is_leap ? LEAP_DAYS_IN_MONTH[month] : NORMAL_DAYS_IN_MONTH[month]);
     }
 
+    private static Integer checkOffset(Integer offset)
+    {
+        if (offset != null) {
+            checkOffset(offset.intValue());
+        }
+        return offset;
+    }
+
+    private static void checkOffset(int offset)
+    {
+        // Ion offsets have an hour between 00 and 23 and a minute between 00 and 59.
+        if (offset <= -24 * 60 || offset >= 24 * 60) {
+            throw new IllegalArgumentException("bad offset " + offset);
+        }
+    }
+
     /**
      * Applies the local time zone offset from UTC to the applicable time field
      * values. Depending on the local time zone offset, adjustments
@@ -266,9 +282,7 @@ public final class Timestamp
     private void apply_offset(int offset)
     {
         if (offset == 0) return;
-        if (offset < -24*60 || offset > 24*60) {
-            throw new IllegalArgumentException("bad offset " + offset);
-        }
+        checkOffset(offset);
         // To convert _to_ UTC you must SUBTRACT the local offset
         offset = -offset;
         byte hour_offset = (byte) (offset / 60);
@@ -684,6 +698,9 @@ public final class Timestamp
                         int zhour, int zminute, int zsecond, BigDecimal frac,
                         Integer offset)
     {
+        if (!p.alwaysUnknownOffset()) {
+            checkOffset(offset);
+        }
         return new Timestamp(p, zyear, zmonth, zday,
                              zhour, zminute, zsecond, frac,
                              offset, APPLY_OFFSET_NO, CHECK_FRACTION_YES);
@@ -857,7 +874,7 @@ public final class Timestamp
             this._fraction = secs.subtract(secsDown);
             this._precision = checkFraction(Precision.SECOND, _fraction);
         }
-        this._offset = localOffset;
+        this._offset = checkOffset(localOffset);
     }
 
     private BigDecimal fastRoundZeroFloor(final BigDecimal decimal) {
@@ -911,7 +928,7 @@ public final class Timestamp
         this._fraction = secs.subtract(secsDown);
         this._precision = checkFraction(Precision.SECOND, _fraction);
 
-        this._offset = localOffset;
+        this._offset = checkOffset(localOffset);
     }
 
 
