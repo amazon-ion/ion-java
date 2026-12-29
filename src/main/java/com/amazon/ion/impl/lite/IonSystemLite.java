@@ -2,14 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl.lite;
 
-import static com.amazon.ion.SymbolTable.UNKNOWN_SYMBOL_ID;
 import static com.amazon.ion.SystemSymbols.ION_1_0;
 import static com.amazon.ion.SystemSymbols.ION_SYMBOL_TABLE;
 import static com.amazon.ion.impl._Private_IonReaderFactory.makeSystemReader;
 import static com.amazon.ion.impl._Private_IonReaderFactory.makeSystemReaderText;
 import static com.amazon.ion.impl._Private_Utils.addAllNonNull;
 import static com.amazon.ion.impl._Private_Utils.initialSymtab;
-import static com.amazon.ion.impl._Private_Utils.newSymbolToken;
 import static com.amazon.ion.util.IonTextUtils.printString;
 
 import com.amazon.ion.IntegerSize;
@@ -38,6 +36,7 @@ import com.amazon.ion.impl._Private_Utils;
 import com.amazon.ion.system.IonReaderBuilder;
 import com.amazon.ion.system.IonTextWriterBuilder;
 import java.io.Closeable;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -46,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 
 
 @SuppressWarnings("deprecation")
@@ -378,6 +378,20 @@ final class IonSystemLite
     public IonValue singleValue(byte[] ionData)
     {
         return singleValue(ionData, 0, ionData.length);
+    }
+
+    @Override
+    public IonValue singleValue(InputStream ionData) {
+        // Closing the reader releases any decompressor but must leave the caller's stream open.
+        InputStream input = new FilterInputStream(Objects.requireNonNull(ionData, "ionData")) {
+            @Override
+            public void close() {}
+        };
+        try (IonReader reader = newReader(input)) {
+            return singleValue(iterate(reader));
+        } catch (IOException e) {
+            throw new IonException(e);
+        }
     }
 
     @Override
