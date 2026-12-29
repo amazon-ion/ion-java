@@ -1041,7 +1041,7 @@ import java.util.ArrayList;
     {
         final boolean isNegZero = isNegativeZero(value);
         final int signum = value.signum();
-        final int exponent = -value.scale();
+        final long exponent = -(long) value.scale();
 
         writeVarInt(exponent);
 
@@ -1234,7 +1234,7 @@ import java.util.ArrayList;
             final BigDecimal fraction = value.getZFractionalSecond();
             if (fraction != null) {
                 final BigInteger mantissaBigInt = fraction.unscaledValue();
-                final int exponent = -fraction.scale();
+                final long exponent = -(long) fraction.scale();
                 if (!(mantissaBigInt.equals(BigInteger.ZERO) && exponent > -1)) {
                     writeDecimalValue(fraction);
                 }

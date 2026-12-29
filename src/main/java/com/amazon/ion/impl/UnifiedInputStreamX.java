@@ -76,6 +76,11 @@ abstract class UnifiedInputStreamX
 
     UnifiedSavePointManagerX _save_points;
 
+    // An upper bound of the current page's starting offset: unread() can step back without a page
+    // lookup while _pos is above it. See make_page_current().
+    private int             _unread_floor = Integer.MAX_VALUE;
+    // staging for appendAsciiRun()
+    private final char[]    _scratch = new char[256];
 
     // factories to construct an appropriate input stream
     // based on the input source
@@ -119,7 +124,127 @@ abstract class UnifiedInputStreamX
         throws IOException
     {
         _eof = true;
+        _unread_floor = Integer.MAX_VALUE;
         _buffer.clear();
+    }
+
+    /**
+     * Appends to {@code sb} the characters at the read position, up to the end of the
+     * current page, that are ASCII and accepted by {@code accept} (indexed by character).
+     * Consumes them. Never refills, so callers continue with {@link #read()}.
+     */
+    final void appendAsciiRun(StringBuilder sb, boolean[] accept)
+    {
+        final int start = _pos;
+        int pos = start;
+        final int limit = _limit;
+        if (pos >= limit || _eof) return;
+        if (_is_byte_data) {
+            final byte[] bytes = _bytes;
+            final char[] scratch = _scratch;
+            int n = 0;
+            while (pos < limit) {
+                int c = bytes[pos];           // negative for >= 0x80
+                if (c < 0 || !accept[c]) break;
+                if (n == scratch.length) { sb.append(scratch, 0, n); n = 0; }
+                scratch[n++] = (char) c;
+                pos++;
+            }
+            if (n > 0) sb.append(scratch, 0, n);
+        }
+        else {
+            final char[] chars = _chars;
+            while (pos < limit) {
+                int c = chars[pos];
+                if (c >= 128 || !accept[c]) break;
+                pos++;
+            }
+            sb.append(chars, start, pos - start);
+        }
+        _pos += pos - start;
+    }
+
+    /**
+     * Consumes the characters at the read position, up to the end of the current page,
+     * that are not in {@code stop} (indexed by character; characters >= 128 never stop).
+     * Never refills, so callers continue with {@link #read()}.
+     */
+    final void skipRun(boolean[] stop)
+    {
+        final int start = _pos;
+        int pos = start;
+        final int limit = _limit;
+        if (pos >= limit || _eof) return;
+        if (_is_byte_data) {
+            final byte[] bytes = _bytes;
+            while (pos < limit) {
+                int c = bytes[pos];
+                if (c >= 0 && stop[c]) break;
+                pos++;
+            }
+        }
+        else {
+            final char[] chars = _chars;
+            while (pos < limit) {
+                int c = chars[pos];
+                if (c < 128 && stop[c]) break;
+                pos++;
+            }
+        }
+        _pos += pos - start;
+    }
+
+    /**
+     * Decodes base64 groups of four alphabet characters (no whitespace, no padding) at the
+     * read position into {@code dst}, up to {@code maxGroups} groups and the end of the current
+     * page; consumes them. Returns the number of groups decoded (3 bytes each). Anything else
+     * (whitespace, '=', a closing brace, an invalid character) is left to the caller's
+     * character-at-a-time decoding. {@code charToBin} maps a character below 256 to its 6-bit
+     * value, and every other character, '=' included, to -1.
+     */
+    final int decodeBase64Groups(byte[] dst, int off, int maxGroups, int[] charToBin)
+    {
+        if (_eof) return 0;
+        final int start = _pos;
+        int pos = start;
+        final int limit = _limit;
+        int groups = 0;
+        if (_is_byte_data) {
+            final byte[] bytes = _bytes;
+            while (groups < maxGroups && pos + 4 <= limit) {
+                int c1 = bytes[pos], c2 = bytes[pos + 1], c3 = bytes[pos + 2], c4 = bytes[pos + 3];
+                if ((c1 | c2 | c3 | c4) < 0) break;    // non-ASCII
+                int b1 = charToBin[c1], b2 = charToBin[c2], b3 = charToBin[c3], b4 = charToBin[c4];
+                if ((b1 | b2 | b3 | b4) < 0) break;    // not in the alphabet
+                putBase64Group(dst, off, b1, b2, b3, b4);
+                off += 3;
+                pos += 4;
+                groups++;
+            }
+        }
+        else {
+            final char[] chars = _chars;
+            while (groups < maxGroups && pos + 4 <= limit) {
+                int c1 = chars[pos], c2 = chars[pos + 1], c3 = chars[pos + 2], c4 = chars[pos + 3];
+                if ((c1 | c2 | c3 | c4) >= 128) break; // non-ASCII
+                int b1 = charToBin[c1], b2 = charToBin[c2], b3 = charToBin[c3], b4 = charToBin[c4];
+                if ((b1 | b2 | b3 | b4) < 0) break;    // not in the alphabet
+                putBase64Group(dst, off, b1, b2, b3, b4);
+                off += 3;
+                pos += 4;
+                groups++;
+            }
+        }
+        _pos += pos - start;
+        return groups;
+    }
+
+    /** The 3 bytes four 6-bit base64 values decode to. */
+    private static void putBase64Group(byte[] dst, int off, int b1, int b2, int b3, int b4)
+    {
+        dst[off] = (byte) ((b1 << 2) | (b2 >> 4));
+        dst[off + 1] = (byte) ((b2 << 4) | (b3 >> 2));
+        dst[off + 2] = (byte) ((b3 << 6) | b4);
     }
 
     public final boolean isEOF() {
@@ -176,6 +301,11 @@ abstract class UnifiedInputStreamX
         _limit = limit;
         _pos = pos;
         _eof = false;
+        // While a page is current its starting offset can only decrease (unreading before its first
+        // character lowers it), and a page is only reloaded by refill(), which makes it current again
+        // through this method. So this value stays an upper bound of the starting offset, and a
+        // position above it is inside the page, until the next call.
+        _unread_floor = curr.getStartingOffset();
         if (is_byte_data()) {
             _bytes = curr.getByteBuffer();
         }
@@ -194,6 +324,12 @@ abstract class UnifiedInputStreamX
     }
     public final void unread(int c)
     {
+        // Fast path: stepping back over the character just read, within the current page.
+        if (_pos > _unread_floor && !_eof && c >= 0 && c <= _max_char_value) {
+            _pos--;
+            verify_matched_unread(c);
+            return;
+        }
         if (c == -1) {
             return;
         }

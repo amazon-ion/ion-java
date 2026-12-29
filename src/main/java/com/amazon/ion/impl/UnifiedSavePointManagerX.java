@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl;
 
 
@@ -248,11 +235,22 @@ final class UnifiedSavePointManagerX
                 curr_idx++;
                 curr = _buffer.getPage(curr_idx);
             }
-            else if (curr_pos < curr.getStartingOffset()) {
-                int pos_offset = curr_pos - curr.getOriginalStartingOffset();
-                curr_idx--;
-                curr = _buffer.getPage(curr_idx);
-                curr_pos = curr.getBufferLimit() - pos_offset;
+            else {
+                // The end point can be on an earlier page, even several pages back: each refill takes
+                // a new page while a save point is open, so a page may hold only a few characters.
+                // Step back a page at a time, but not before the page the save point starts in.
+                while (curr_pos < curr.getStartingOffset()) {
+                    if (curr_idx <= sp.getStartIdx()) {
+                        end_point_too_far(curr_idx);
+                    }
+                    // How far the end point is before this page's first character (negative). This
+                    // page starts where the previous one ends, so that is how far it is before the
+                    // previous page's limit.
+                    int pos_offset = curr_pos - curr.getOriginalStartingOffset();
+                    curr_idx--;
+                    curr = _buffer.getPage(curr_idx);
+                    curr_pos = curr.getBufferLimit() + pos_offset;
+                }
             }
             if (curr == null || curr_pos >= curr.getBufferLimit() || curr_pos < curr.getStartingOffset()) {
                 end_point_too_far(curr_idx);
@@ -264,11 +262,11 @@ final class UnifiedSavePointManagerX
         return;
     }
     private final void end_point_too_far(int curr_idx) {
-        String message = "end point ["
+        String message = "end point is outside the pages held for the save point (reached page ["
                        + curr_idx
-                       + "] must be within 1 page of current ["
+                       + "], current page ["
                        + _buffer.getCurrentPageIdx()
-                       + "]";
+                       + "])";
         throw new IllegalArgumentException(message);
     }
 

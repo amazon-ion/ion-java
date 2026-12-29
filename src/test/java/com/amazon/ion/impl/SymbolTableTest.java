@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl;
 
 import static com.amazon.ion.SymbolTable.UNKNOWN_SYMBOL_ID;
@@ -1015,6 +1002,84 @@ public class SymbolTableTest
             "null";
         IonValue v = oneValue(text);
         assertSame(expected, v.getSymbolTable().getImportedTables()[0]);
+    }
+
+    @Test
+    public void testImportsWithMaxIdLargerThanInt()
+    {
+        // With the system symbols, the combined max_id is 2^32, which wraps to 0
+        // in an int and would put the local symbols at $1 through $4.
+        badValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:1, max_id:2147483647}," +
+            "           {name:\"b\", version:1, max_id:2147483640}]," +
+            "  symbols:['''x''', '''y''', '''z''', '''local''']" +
+            "}\n" +
+            "$4");
+
+        badValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:1, max_id:4294967305}]," +
+            "  symbols:['''local''']" +
+            "}\n" +
+            "$19");
+
+        // The largest import range that still leaves room for a local symbol.
+        IonValue v = oneValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:1," +
+            "            max_id:" + (Integer.MAX_VALUE - systemMaxId() - 1) + "}]," +
+            "  symbols:['''local''']" +
+            "}\n" +
+            "null");
+        assertEquals(Integer.MAX_VALUE - 1, v.getSymbolTable().getImportedMaxId());
+    }
+
+    @Test
+    public void testLocalSymbolsThatOverflowMaxId()
+    {
+        int importMaxId = Integer.MAX_VALUE - systemMaxId() - 1;
+
+        // The imports end at Integer.MAX_VALUE - 1, which leaves room for one local symbol only.
+        badValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:1, max_id:" + importMaxId + "}]," +
+            "  symbols:['''x''', '''y''']" +
+            "}\n" +
+            "null");
+
+        // The same, but the second symbol is appended to the existing local symbol table.
+        badValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:1, max_id:" + importMaxId + "}]," +
+            "  symbols:['''x''']" +
+            "}\n" +
+            LocalSymbolTablePrefix +
+            "{" +
+            "  imports:$ion_symbol_table," +
+            "  symbols:['''y''']" +
+            "}\n" +
+            "null");
+
+        IonValue v = oneValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:1, max_id:" + importMaxId + "}]," +
+            "  symbols:['''x''']" +
+            "}\n" +
+            "null");
+        assertEquals(Integer.MAX_VALUE, v.getSymbolTable().getMaxId());
+    }
+
+    @Test
+    public void testImportWithVersionLargerThanInt()
+    {
+        // 4294967298 would be narrowed to version 2.
+        badValue(LocalSymbolTablePrefix +
+            "{" +
+            "  imports:[{name:\"a\", version:4294967298, max_id:1}]," +
+            "  symbols:['''local''']" +
+            "}\n" +
+            "null");
     }
 
     @Test(expected = IonException.class)

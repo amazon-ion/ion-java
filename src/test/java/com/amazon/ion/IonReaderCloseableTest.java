@@ -1,21 +1,9 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion;
 
 import com.amazon.ion.system.IonReaderBuilder;
+import com.amazon.ion.system.IonSystemBuilder;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -127,4 +115,75 @@ public class IonReaderCloseableTest {
         
         assertTrue("Underlying InputStream should be closed", trackingStream.isClosed());
     }
+
+    private static void assertAtEndAfterClose(IonReader reader) throws IOException {
+        reader.close();
+        assertNull("next() after close() should report end of stream", reader.next());
+        assertNull("no current value after close()", reader.getType());
+    }
+
+    @Test
+    public void testTextReaderIsAtEndAfterClose() throws IOException {
+        for (String ion : new String[] {"{name:\"test\"}", "{\"name\":\"test\"}", "{'name':\"test\"}", "hello"}) {
+            IonReader fromString = IonReaderBuilder.standard().build(ion);
+            assertAtEndAfterClose(fromString);
+
+            IonReader fromBytes = IonReaderBuilder.standard().build(ion.getBytes("UTF-8"));
+            assertAtEndAfterClose(fromBytes);
+        }
+    }
+
+    @Test
+    public void testTextReaderInsideStructIsAtEndAfterClose() throws IOException {
+        IonReader reader = IonReaderBuilder.standard().build("{name:\"test\", other:1}");
+        assertEquals(IonType.STRUCT, reader.next());
+        reader.stepIn();
+        assertEquals(IonType.STRING, reader.next());
+        assertAtEndAfterClose(reader);
+    }
+
+    @Test
+    public void testBinaryReaderIsAtEndAfterClose() throws IOException {
+        byte[] binary = IonSystemBuilder.standard().build().getLoader().load("{name:\"test\"}").getBytes();
+        IonReader reader = IonReaderBuilder.standard().build(binary);
+        assertAtEndAfterClose(reader);
+    }
+
+    // Malformed values that the text reader reads back from a save point: lobs and quoted field names.
+    private static final String[] MALFORMED_SAVE_POINT_VALUES = {
+        "{{invalid_blob}}",
+        "{{\"\\q\"}}",
+        "{{'''\\q'''}}",
+        "{\"\\q\":1}",
+        "{'\\q':1}",
+        "{a:{{invalid_blob}}}",
+        "{a:[{b:{{invalid_blob}}}]}",
+        "{id:12345,name:\"x\",items:[{kind:\"k\",type:\"t\",data:{a:{{invalid_blob}}}}]}",
+    };
+
+    @Test
+    public void testTextReaderClosesAfterMalformedValue() throws IOException {
+        IonSystem system = IonSystemBuilder.standard().build();
+        for (String ion : MALFORMED_SAVE_POINT_VALUES) {
+            byte[] bytes = ion.getBytes("UTF-8");
+            String message = null;
+            for (IonReader reader : new IonReader[] {
+                IonReaderBuilder.standard().build(ion),
+                IonReaderBuilder.standard().build(bytes),
+            }) {
+                IonException e = assertThrows("Expected IonException for " + ion, IonException.class,
+                    () -> system.getLoader().load(reader));
+                message = e.getMessage();
+                reader.close();
+                assertNull("next() after close() should report end of stream for " + ion, reader.next());
+            }
+
+            // singleValue(byte[]) closes its reader in a finally block: the caller must get the value's own
+            // IonException, not one thrown by close().
+            IonException e = assertThrows("Expected IonException for " + ion, IonException.class,
+                () -> system.singleValue(bytes));
+            assertEquals("IonException from singleValue(byte[]) for " + ion, message, e.getMessage());
+        }
+    }
 }
+

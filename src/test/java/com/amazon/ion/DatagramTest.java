@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion;
 
 import static com.amazon.ion.SymbolTable.UNKNOWN_SYMBOL_ID;
@@ -28,6 +15,8 @@ import com.amazon.ion.impl._Private_IonSystem;
 import com.amazon.ion.impl._Private_IonValue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Iterator;
@@ -743,5 +732,20 @@ public class DatagramTest
             assertEquals("bar", annotations[0]);
             assertEquals("abc", annotations[1]);
         }
+    }
+
+    @Test
+    public void testGetBytesWithDecimalScaleAtIntBoundaries()
+    {
+        assertDecimalWithScaleRoundTripsThroughGetBytes(Integer.MIN_VALUE);
+        assertDecimalWithScaleRoundTripsThroughGetBytes(Integer.MAX_VALUE);
+    }
+
+    private void assertDecimalWithScaleRoundTripsThroughGetBytes(int scale)
+    {
+        BigDecimal expected = new BigDecimal(BigInteger.ONE, scale);
+        IonDatagram datagram = system().newDatagram(system().newDecimal(expected));
+        IonDatagram actual = myLoader.load(datagram.getBytes());
+        assertEquals(expected, ((IonDecimal) actual.get(0)).bigDecimalValue());
     }
 }

@@ -100,6 +100,34 @@ final class IonReaderTextRawTokensX
     // Used for tracking terminator characters when skipping a container
     private final ArrayList<Integer> containerSkipTerminatorStack = new ArrayList<>(CONTAINER_STACK_INITIAL_CAPACITY);
 
+    // Tables for the UnifiedInputStreamX run helpers, indexed by ASCII character.
+    /** Symbol identifier characters: a-z, A-Z, 0-9, '$', '_'. */
+    private static final boolean[] SYMBOL_CHARS = new boolean[128];
+    /** Characters a double-quoted string takes as they are: printable ASCII other than '"' and '\'. */
+    private static final boolean[] DOUBLE_QUOTED_PLAIN = new boolean[128];
+    /** Characters skipping a double-quoted string must look at: the quote, backslash and line ends. */
+    private static final boolean[] DOUBLE_QUOTED_SKIP_STOP = new boolean[128];
+    /**
+     * Characters skip_over_container() must look at: line ends (for line counting), comments,
+     * quotes and brackets. Spaces and tabs mean nothing to it, so they are skipped with the rest.
+     */
+    private static final boolean[] CONTAINER_SKIP_STOP = new boolean[128];
+    /** Characters skip_over_blob() must look at: the closing brace and line ends. */
+    private static final boolean[] BLOB_SKIP_STOP = new boolean[128];
+    static {
+        BLOB_SKIP_STOP['}'] = BLOB_SKIP_STOP['\r'] = BLOB_SKIP_STOP['\n'] = true;
+        for (int c = 0; c < 128; c++) {
+            SYMBOL_CHARS[c] = IonTokenConstsX.isValidSymbolCharacter(c);
+            DOUBLE_QUOTED_PLAIN[c] = c >= 0x20 && c < 0x7F && c != '"' && c != '\\';
+        }
+        for (char c : "\"\\\r\n".toCharArray()) {
+            DOUBLE_QUOTED_SKIP_STOP[c] = true;
+        }
+        for (char c : "\r\n/\"'(){}[]".toCharArray()) {
+            CONTAINER_SKIP_STOP[c] = true;
+        }
+    }
+
     /**
      * IonTokenReader constructor requires a UnifiedInputStream
      * as the source of bytes/chars that serve as the basic input
@@ -807,8 +835,31 @@ final class IonReaderTextRawTokensX
      */
     private final int skip_over_whitespace(CommentStrategy commentStrategy) throws IOException
     {
-        skip_whitespace(commentStrategy);
-        return read_char();
+        // Same as skip_whitespace(commentStrategy) then read_char(), without unreading and
+        // re-reading the character that ends the whitespace.
+        int c;
+        for (;;) {
+            c = read_char();
+            switch (c) {
+            case ' ':
+            case '\t':
+            // new line normalization and counting is handled in read_char
+            case CharacterSequence.CHAR_SEQ_NEWLINE_SEQUENCE_1:
+            case CharacterSequence.CHAR_SEQ_NEWLINE_SEQUENCE_2:
+            case CharacterSequence.CHAR_SEQ_NEWLINE_SEQUENCE_3:
+            case CharacterSequence.CHAR_SEQ_ESCAPED_NEWLINE_SEQUENCE_1:
+            case CharacterSequence.CHAR_SEQ_ESCAPED_NEWLINE_SEQUENCE_2:
+            case CharacterSequence.CHAR_SEQ_ESCAPED_NEWLINE_SEQUENCE_3:
+                continue;
+            case '/':
+                if (commentStrategy.onComment(this)) {
+                    continue;
+                }
+                return c;
+            default:
+                return c;
+            }
+        }
     }
 
     /**
@@ -1206,6 +1257,8 @@ final class IonReaderTextRawTokensX
         int c;
 
         for (;;) {
+            // Characters with no meaning to the scan below.
+            _stream.skipRun(CONTAINER_SKIP_STOP);
             c = skip_over_whitespace();
             switch (c) {
             case -1:
@@ -1868,6 +1921,7 @@ final class IonReaderTextRawTokensX
         // Valid symbol chars (a-z, A-Z, 0-9, $, _) are all ASCII and never newlines.
         int c;
         for (;;) {
+            _stream.appendAsciiRun(sb, SYMBOL_CHARS);
             c = _stream.read();
             if (c >= 0 && c <= 0x7F && IonTokenConstsX.isValidSymbolCharacter(c)) {
                 sb.append((char)c);
@@ -2039,6 +2093,7 @@ final class IonReaderTextRawTokensX
     {
         int c;
         for (;;) {
+            _stream.skipRun(DOUBLE_QUOTED_SKIP_STOP);
             c = read_string_char(ProhibitedCharacters.NONE);
             switch (c) {
             case -1:
@@ -2064,6 +2119,9 @@ final class IonReaderTextRawTokensX
         boolean expectLowSurrogate = false;
 
         for (;;) {
+            // Bulk copy of plain printable ASCII (not '"' or '\'), the same characters the
+            // per-character fast path below accepts; a clob takes them unchanged too.
+            _stream.appendAsciiRun(sb, DOUBLE_QUOTED_PLAIN);
             // Fast path: read directly from stream for common ASCII characters.
             // ASCII printable chars (0x20-0x7E) excluding '"' (0x22) and '\' (0x5C)
             // don't need prohibited char checks, UTF-8 decoding, or surrogate handling.
@@ -2450,19 +2508,28 @@ final class IonReaderTextRawTokensX
         case 1:
             break;
         case 2:
-            b2 = read_char();
+            b2 = read_ut8_continuation_byte();
             c = IonUTF8.twoByteScalar(c, b2);
+            if (c < 0x80) {
+                error("overlong UTF8 sequence");
+            }
             break;
         case 3:
-            b2 = read_char();
-            b3 = read_char();
+            b2 = read_ut8_continuation_byte();
+            b3 = read_ut8_continuation_byte();
             c = IonUTF8.threeByteScalar(c, b2, b3);
+            if (c < 0x800) {
+                error("overlong UTF8 sequence");
+            }
             break;
         case 4:
-            b2 = read_char();
-            b3 = read_char();
-            b4 = read_char();
+            b2 = read_ut8_continuation_byte();
+            b3 = read_ut8_continuation_byte();
+            b4 = read_ut8_continuation_byte();
             c = IonUTF8.fourByteScalar(c, b2, b3, b4);
+            if (c < 0x10000) {
+                error("overlong UTF8 sequence");
+            }
             break;
         default:
             error("invalid UTF8 starting byte");
@@ -2470,10 +2537,28 @@ final class IonReaderTextRawTokensX
         return c;
     }
 
+    /**
+     * Reads the next byte of a multi-byte UTF8 sequence, which must be a
+     * continuation byte. Without this check a truncated sequence silently
+     * consumes whatever follows it, including a token terminator.
+     */
+    private final int read_ut8_continuation_byte() throws IOException
+    {
+        int b = read_char();
+        if (b == UnifiedInputStreamX.EOF) {
+            unexpected_eof();
+        }
+        if (!IonUTF8.isContinueByteUTF8(b)) {
+            error("invalid UTF8 continuation byte");
+        }
+        return b;
+    }
+
     private void skip_over_blob(SavePoint sp) throws IOException
     {
         int c;
         for (;;) {
+            _stream.skipRun(BLOB_SKIP_STOP);
             c = _stream.read();
             // Fast path: base64 chars (> ' ' and not '}') are the common case
             if (c > ' ' && c != '}') {
@@ -2582,6 +2667,13 @@ final class IonReaderTextRawTokensX
                 bad_escape_sequence(c2);
             }
             c2 = read_hex_escape_sequence_value(8);
+            // Eight hex digits can set the sign bit, wrapping the assembled
+            // value negative. A negative result is always out of the Unicode
+            // range and would otherwise slip past the downstream
+            // Character.MAX_CODE_POINT check, decoding to an unrelated char.
+            if (c2 < 0) {
+                error("invalid code point in \\U escape sequence");
+            }
             break;
         case IonTokenConstsX.ESCAPE_HEX:
             c2 = read_hex_escape_sequence_value(2);
@@ -2609,6 +2701,17 @@ final class IonReaderTextRawTokensX
             error(message);
         }
         return hexchar;
+    }
+
+    /**
+     * Decodes as many whole base64 groups as the input allows without any of the special cases
+     * read_base64_byte() handles, into {@code dst}; returns the bytes written (a multiple of 3,
+     * at most {@code len}). Callers continue with read_base64_byte().
+     */
+    final int read_base64_bytes_bulk(byte[] dst, int off, int len)
+    {
+        if (_base64_prefetch_count > 0) return 0;
+        return 3 * _stream.decodeBase64Groups(dst, off, len / 3, BASE64_CHAR_TO_BIN);
     }
 
     public final int read_base64_byte() throws IOException

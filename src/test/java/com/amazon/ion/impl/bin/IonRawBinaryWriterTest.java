@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl.bin;
 
 import static com.amazon.ion.IonType.BLOB;
@@ -34,6 +21,7 @@ import static com.amazon.ion.SystemSymbols.VERSION_SID;
 import static com.amazon.ion.TestUtils.hexDump;
 import static com.amazon.ion.impl.bin.Symbols.systemSymbol;
 
+import com.amazon.ion.IonDecimal;
 import com.amazon.ion.IonException;
 import com.amazon.ion.IonSystem;
 import com.amazon.ion.IonType;
@@ -310,6 +298,24 @@ public class IonRawBinaryWriterTest extends Assert
 
         writer.writeDecimal(new BigDecimal(DECIMAL_45_DIGIT));
         assertValue(DECIMAL_45_DIGIT);
+    }
+
+    @Test
+    public void testDecimalWithScaleAtIntBoundaries() throws Exception
+    {
+        assertDecimalWithScaleRoundTrips(Integer.MIN_VALUE);
+        assertDecimalWithScaleRoundTrips(Integer.MAX_VALUE);
+    }
+
+    private void assertDecimalWithScaleRoundTrips(final int scale) throws Exception
+    {
+        final BigDecimal expected = new BigDecimal(BigInteger.ONE, scale);
+        writer.writeDecimal(expected);
+        writer.finish();
+        final IonValue actual = system().singleValue(writer.getBytes());
+        assertEquals(expected, ((IonDecimal) actual).bigDecimalValue());
+        writer.reset();
+        writeIVMIfPossible();
     }
 
     @Test

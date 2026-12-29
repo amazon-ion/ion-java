@@ -17,6 +17,7 @@ import com.amazon.ion.IonSystem;
 import com.amazon.ion.IonTimestamp;
 import com.amazon.ion.IonType;
 import com.amazon.ion.IonValue;
+import com.amazon.ion.NullValueException;
 import com.amazon.ion.SymbolTable;
 import com.amazon.ion.SymbolToken;
 import com.amazon.ion.Timestamp;
@@ -743,8 +744,14 @@ class IonReaderTextSystemX
             try {
                 assert(_current_value_save_point_loaded && _current_value_save_point.isDefined());
                 _scanner.save_point_activate(_current_value_save_point);
-                _lob_actual_len = readBytes(_lob_bytes, 0, (int)raw_size);
-                _scanner.save_point_deactivate(_current_value_save_point);
+                try {
+                    _lob_actual_len = readBytes(_lob_bytes, 0, (int)raw_size);
+                }
+                finally {
+                    // Deactivate even if the read throws: an active save point keeps the
+                    // stream inside the value's text and cannot be cleared.
+                    _scanner.save_point_deactivate(_current_value_save_point);
+                }
             }
             catch (IOException e) {
                 throw new IonException(e);
@@ -797,53 +804,23 @@ class IonReaderTextSystemX
     public int getBytes(byte[] buffer, int offset, int len)
     {
         ensureLob("getBytes");
-
-        if (_lob_loaded == LOB_STATE.READ) {
-            // if we've already read through the lob
-            // (and therefore have it's length and the
-            // bytes cached in our input buffer) anyway
-            // just finish the job of converting the
-            // data to something useful
-            try {
-                load_lob_contents();
-            }
-            catch (IOException e) {
-                throw new IonException(e);
-            }
+        if (isNullValue()) {
+            throw new NullValueException();
         }
 
-        int len_read;
-        if (_lob_loaded == LOB_STATE.FINISHED) {
-            // if we have loaded data, just copy it
-            len_read = len;
-            if (len_read > _lob_actual_len) {
-                len_read = _lob_actual_len;
-            }
-            System.arraycopy(_lob_bytes, 0, buffer, offset, len_read);
+        // The lob is decoded fully on the first call so that successive calls
+        // can resume where the previous one stopped.
+        int lob_len;
+        try {
+            lob_len = load_lob_contents();
         }
-        else {
-            // if we haven't loaded it, the we also haven't
-            // even read over the data - so we'll read if from
-            // the input source
-            try {
-                if (_current_value_save_point_loaded && _lob_value_position > 0) {
-                    if (_current_value_save_point.isActive()) {
-                        _scanner.save_point_deactivate(_current_value_save_point);
-                    }
-                    _scanner.save_point_activate(_current_value_save_point);
-                    _lob_value_position = 0;
-                }
-
-                _scanner.save_point_activate(_current_value_save_point);
-
-                len_read = readBytes(buffer, offset, len);
-                _scanner.save_point_deactivate(_current_value_save_point);
-
-            }
-            catch (IOException e) {
-                throw new IonException(e);
-            }
+        catch (IOException e) {
+            throw new IonException(e);
         }
+
+        int len_read = Math.min(len, lob_len - _lob_bytes_read);
+        System.arraycopy(_lob_bytes, _lob_bytes_read, buffer, offset, len_read);
+        _lob_bytes_read += len_read;
         return len_read;
     }
 
@@ -856,10 +833,19 @@ class IonReaderTextSystemX
         switch (_lob_token) {
         // BLOB
         case IonTokenConstsX.TOKEN_OPEN_DOUBLE_BRACE:
-            while (len-- > 0) {
+            while (len > 0) {
+                // Whole base64 groups straight from the page, when no decoded bytes are pending.
+                int bulk = _scanner.read_base64_bytes_bulk(buffer, offset, len);
+                if (bulk > 0) {
+                    offset += bulk;
+                    len -= bulk;
+                    c = 0; // bytes were read, so the end of the lob was not reached
+                    continue;
+                }
                 c = _scanner.read_base64_byte();
                 if (c < 0) break;
                 buffer[offset++] = (byte)c;
+                len--;
             }
             break;
         // CLOB
@@ -911,9 +897,7 @@ class IonReaderTextSystemX
         if (c == -1) {
             _scanner.tokenIsFinished();
         }
-        int read = offset - starting_offset;
-        _lob_value_position += read;   // TODO: is _lob_value_position really needed?
-        return read;
+        return offset - starting_offset;
     }
 
     public IonValue getIonValue(IonSystem sys)

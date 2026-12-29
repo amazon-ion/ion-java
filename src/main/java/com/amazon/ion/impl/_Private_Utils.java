@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl;
 
 import static com.amazon.ion.SymbolTable.UNKNOWN_SYMBOL_ID;
@@ -29,6 +16,7 @@ import static com.amazon.ion.SystemSymbols.VERSION;
 import static com.amazon.ion.SystemSymbols.VERSION_SID;
 import static com.amazon.ion.util.IonStreamUtils.isIonBinary;
 
+import com.amazon.ion.IntegerSize;
 import com.amazon.ion.IonException;
 import com.amazon.ion.IonReader;
 import com.amazon.ion.IonStruct;
@@ -47,6 +35,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PushbackInputStream;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -1177,4 +1166,32 @@ public final class _Private_Utils
         return new SubstituteSymbolTable(original, version, maxId);
     }
 
+    /**
+     * Reads the Ion int on which the given reader is positioned, throwing if it does not fit in a Java int. Unlike
+     * {@link IonReader#intValue()}, this never silently narrows the value. A {@link BigInteger} is only materialized
+     * when the reader reports that the value may not fit in a long, so zero-padded encodings of small values are
+     * still accepted.
+     * @param reader a reader positioned on a non-null Ion int.
+     * @param fieldName the name of the field being read, for use in the error message.
+     * @return the value.
+     * @throws IonException if the value does not fit in a Java int.
+     */
+    static int intValueExact(IonReader reader, String fieldName)
+    {
+        if (reader.getIntegerSize() == IntegerSize.BIG_INTEGER)
+        {
+            BigInteger value = reader.bigIntegerValue();
+            if (value.bitLength() > 31)
+            {
+                throw new IonException("Found a " + fieldName + " that was too large to fit in an int.");
+            }
+            return value.intValue();
+        }
+        long value = reader.longValue();
+        if (value > Integer.MAX_VALUE || value < Integer.MIN_VALUE)
+        {
+            throw new IonException("Found a " + fieldName + " that was too large to fit in an int.");
+        }
+        return (int) value;
+    }
 }

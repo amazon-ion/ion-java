@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl;
 
 import static com.amazon.ion.SymbolTable.UNKNOWN_SYMBOL_ID;
@@ -268,6 +255,7 @@ abstract class IonReaderTextRawX
     boolean             _container_prohibits_commas;    // frequently during state transitions actions
 
     boolean             _has_next_called;
+    boolean             _closed;
     IonType             _value_type;
     int                 _value_keyword;
     IonType             _null_type;
@@ -289,12 +277,12 @@ abstract class IonReaderTextRawX
     IonType             _nesting_parent;
 
     enum LOB_STATE { EMPTY, READ, FINISHED }
-    boolean             _lob_value_set;
     int                 _lob_token;
-    long                _lob_value_position;
     LOB_STATE           _lob_loaded;
     byte[]              _lob_bytes;
     int                 _lob_actual_len;
+    // Number of bytes of the current lob already copied out by getBytes().
+    int                 _lob_bytes_read;
 
 
     protected IonReaderTextRawX() {
@@ -360,11 +348,10 @@ abstract class IonReaderTextRawX
         _current_value_save_point_loaded = false;
         _current_value_buffer_loaded = false;
         _value_start_offset = 0;
-        _lob_value_set = false;
         _lob_token = 0;
-        _lob_value_position = 0;
         _lob_bytes = null;
         _lob_actual_len = 0;
+        _lob_bytes_read = 0;
 
         init(iis, parent, start_line, start_column);
 
@@ -377,6 +364,8 @@ abstract class IonReaderTextRawX
     public void close()
         throws IOException
     {
+        _closed = true;
+        clear_value();
         _scanner.close();
     }
 
@@ -458,6 +447,12 @@ abstract class IonReaderTextRawX
         return has_next;
     }
     protected final boolean has_next_raw_value() {
+        if (_closed) {
+            // IonReaderTextUserX.has_next_user_value() loops until _has_next_called is set.
+            _eof = true;
+            _has_next_called = true;
+            return false;
+        }
         if (!_has_next_called && !_eof) {
             try {
                 finish_value(null);
@@ -531,10 +526,7 @@ abstract class IonReaderTextRawX
     {
         _value_type = null;
         _null_type = null;
-        if (_lob_value_set) {
-            _lob_value_set = false;
-            _lob_value_position = 0;
-        }
+        _lob_bytes_read = 0;
         if (!LOB_STATE.EMPTY.equals(_lob_loaded)) {
             _lob_actual_len = -1;
             _lob_bytes = null;
@@ -852,9 +844,22 @@ abstract class IonReaderTextRawX
                     throw new IllegalStateException("field names have to be in structs");
                 }
                 //finish_value(_current_value_save_point);
-                finish_and_save_value();
-
-                sb = token_contents_load(t);
+                if (t == IonTokenConstsX.TOKEN_SYMBOL_IDENTIFIER
+                        && !_current_value_save_point_loaded
+                        && !_current_value_buffer_loaded
+                        && _scanner.isUnfinishedToken()) {
+                    // Load the name in one pass, instead of skipping it to a save point
+                    // and then reading it back from there (finish_and_save_value() below).
+                    // The state changes are the ones finish_value() makes; token_contents_load()
+                    // records the save point and marks the token finished.
+                    set_state(get_state_after_value());
+                    _has_next_called = false;
+                    sb = token_contents_load(t);
+                }
+                else {
+                    finish_and_save_value();
+                    sb = token_contents_load(t);
+                }
 
                 SymbolToken sym = parseSymbolToken("a field name", sb, t);
                 set_fieldname(sym);
@@ -1080,35 +1085,41 @@ abstract class IonReaderTextRawX
             // _scanner.load_save_point_contents( _current_value_save_point, sb);
 
             _scanner.save_point_activate(_current_value_save_point);
-            switch (token_type) {
-            default:
-                _scanner.load_raw_characters(sb);
-                break;
-            case IonTokenConstsX.TOKEN_SYMBOL_IDENTIFIER:
-                _scanner.load_symbol_identifier(sb);
-                _value_type = IonType.SYMBOL;
-                break;
-            case IonTokenConstsX.TOKEN_SYMBOL_OPERATOR:
-                _scanner.load_symbol_operator(sb);
-                _value_type = IonType.SYMBOL;
-                break;
-            case IonTokenConstsX.TOKEN_SYMBOL_QUOTED:
-                clob_chars_only = (IonType.CLOB == _value_type);
-                _scanner.load_single_quoted_string(sb, clob_chars_only);
-                _value_type = IonType.SYMBOL;
-                break;
-            case IonTokenConstsX.TOKEN_STRING_DOUBLE_QUOTE:
-                clob_chars_only = (IonType.CLOB == _value_type);
-                _scanner.load_double_quoted_string(sb, clob_chars_only);
-                _value_type = IonType.STRING;
-                break;
-            case IonTokenConstsX.TOKEN_STRING_TRIPLE_QUOTE:
-                clob_chars_only = (IonType.CLOB == _value_type);
-                _scanner.load_triple_quoted_string(sb, clob_chars_only);
-                _value_type = IonType.STRING;
-                break;
+            try {
+                switch (token_type) {
+                default:
+                    _scanner.load_raw_characters(sb);
+                    break;
+                case IonTokenConstsX.TOKEN_SYMBOL_IDENTIFIER:
+                    _scanner.load_symbol_identifier(sb);
+                    _value_type = IonType.SYMBOL;
+                    break;
+                case IonTokenConstsX.TOKEN_SYMBOL_OPERATOR:
+                    _scanner.load_symbol_operator(sb);
+                    _value_type = IonType.SYMBOL;
+                    break;
+                case IonTokenConstsX.TOKEN_SYMBOL_QUOTED:
+                    clob_chars_only = (IonType.CLOB == _value_type);
+                    _scanner.load_single_quoted_string(sb, clob_chars_only);
+                    _value_type = IonType.SYMBOL;
+                    break;
+                case IonTokenConstsX.TOKEN_STRING_DOUBLE_QUOTE:
+                    clob_chars_only = (IonType.CLOB == _value_type);
+                    _scanner.load_double_quoted_string(sb, clob_chars_only);
+                    _value_type = IonType.STRING;
+                    break;
+                case IonTokenConstsX.TOKEN_STRING_TRIPLE_QUOTE:
+                    clob_chars_only = (IonType.CLOB == _value_type);
+                    _scanner.load_triple_quoted_string(sb, clob_chars_only);
+                    _value_type = IonType.STRING;
+                    break;
+                }
             }
-            _scanner.save_point_deactivate(_current_value_save_point);
+            finally {
+                // Deactivate even if the read throws: an active save point keeps the
+                // stream inside the value's text and cannot be cleared.
+                _scanner.save_point_deactivate(_current_value_save_point);
+            }
             _current_value_buffer_loaded = true;
         }
         else {

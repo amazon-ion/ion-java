@@ -1,27 +1,16 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl;
 
 import static com.amazon.ion.SystemSymbols.IMPORTS;
 import static com.amazon.ion.SystemSymbols.IMPORTS_SID;
 import static com.amazon.ion.SystemSymbols.ION;
 import static com.amazon.ion.SystemSymbols.ION_SYMBOL_TABLE;
+import static com.amazon.ion.SystemSymbols.MAX_ID;
 import static com.amazon.ion.SystemSymbols.MAX_ID_SID;
 import static com.amazon.ion.SystemSymbols.NAME_SID;
 import static com.amazon.ion.SystemSymbols.SYMBOLS_SID;
+import static com.amazon.ion.SystemSymbols.VERSION;
 import static com.amazon.ion.SystemSymbols.VERSION_SID;
 import static com.amazon.ion.impl._Private_Utils.copyOf;
 import static com.amazon.ion.impl._Private_Utils.getSidForSymbolTableField;
@@ -171,6 +160,7 @@ class LocalSymbolTable
 
         myImportsList = imports;
         myFirstLocalSid = myImportsList.getMaxId() + 1;
+        checkLocalSymbolCount(mySymbolsCount);
 
         // Copy locally declared symbols to mySymbolsMap
         // The initial size is chosen so that resizing is avoided. The default load factor is 0.75. Resizing
@@ -553,6 +543,8 @@ class LocalSymbolTable
             throw new ReadOnlyValueException(SymbolTable.class);
         }
 
+        checkLocalSymbolCount(mySymbolsCount + 1);
+
         if (mySymbolsCount == mySymbolNames.length)
         {
             int newlen = mySymbolsCount * 2;
@@ -577,6 +569,19 @@ class LocalSymbolTable
         mySymbolsCount++;
 
         return sid;
+    }
+
+    /**
+     * Ensures that the given number of local symbols can be added after the imports without the max ID overflowing.
+     */
+    private void checkLocalSymbolCount(int numberOfLocalSymbols)
+    {
+        // Note: the imports' max ID is non-negative and less than Integer.MAX_VALUE (see LocalSymbolTableImports), so
+        // this subtraction cannot overflow.
+        if (numberOfLocalSymbols > Integer.MAX_VALUE - myImportsList.getMaxId())
+        {
+            throw new IonException("Symbol table has a combined max_id that is too large to fit in an int.");
+        }
     }
 
     private static void putToMapIfNotThere(Map<String, Integer> symbolsMap,
@@ -702,13 +707,13 @@ class LocalSymbolTable
                 case VERSION_SID:
                     if (t == IonType.INT)
                     {
-                        version = ionRep.intValue();
+                        version = _Private_Utils.intValueExact(ionRep, VERSION);
                     }
                     break;
                 case MAX_ID_SID:
                     if (t == IonType.INT)
                     {
-                        maxid = ionRep.intValue();
+                        maxid = _Private_Utils.intValueExact(ionRep, MAX_ID);
                     }
                     break;
                 default:
