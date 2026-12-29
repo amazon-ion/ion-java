@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion;
 
 import com.amazon.ion.system.IonSystemBuilder;
@@ -393,6 +380,22 @@ public interface IonSystem
      * value.
      */
     public IonValue singleValue(byte[] ionData, int offset, int len);
+
+    /**
+     * Extracts a single user value from a stream of text or binary Ion data.
+     * By default, GZIP compression is detected automatically.
+     * <p>
+     * This method reads to the end of the stream to verify that there is no
+     * second value. The caller remains responsible for closing the stream.
+     *
+     * @param ionData the stream from which to read Ion data.
+     * @return the only user value in the stream, never null.
+     * @throws NullPointerException if {@code ionData} is null.
+     * @throws UnexpectedEofException if the stream contains no user values.
+     * @throws IonException if the stream contains more than one user value
+     * or an error occurs while reading it.
+     */
+    public IonValue singleValue(InputStream ionData);
 
 
     //-------------------------------------------------------------------------
