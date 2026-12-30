@@ -1,18 +1,5 @@
-/*
- * Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License").
- * You may not use this file except in compliance with the License.
- * A copy of the License is located at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * or in the "license" file accompanying this file. This file is distributed
- * on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
- * express or implied. See the License for the specific language governing
- * permissions and limitations under the License.
- */
-
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion;
 
 import static com.amazon.ion.SymbolTable.UNKNOWN_SYMBOL_ID;
@@ -227,6 +214,20 @@ public class SymbolTest
         IonSymbol symbol = (IonSymbol) oneValue("'\\n'");
 
         checkSymbol("\n", symbol);
+    }
+
+    @Test
+    public void testSymbolWithRawControlCharacter()
+    {
+        // Only tab, vertical tab and form feed may appear unescaped; the rest of
+        // U+0000 through U+001F must be escaped.
+        badValue("'a\u0000b'");
+        badValue("'a\u0001b'");
+        badValue("'a\u001fb'");
+
+        checkSymbol("a\tb", oneValue("'a\tb'"));
+        checkSymbol("a\u000bb", oneValue("'a\u000bb'"));
+        checkSymbol("a\fb", oneValue("'a\fb'"));
     }
 
     @Test(expected = UnsupportedIonVersionException.class)
