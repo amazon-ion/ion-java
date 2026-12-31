@@ -2028,11 +2028,14 @@ final class IonReaderTextRawTokensX
             }
 
             // Slow path: handle special characters
-            // First, apply prohibited character check for control chars
-            // ProhibitedCharacters.NONE means no characters are prohibited
             // Handle newlines and backslash for line counting
             if (c == '\r' || c == '\n' || c == '\\') {
                 c = line_count(c);
+            }
+            // Prohibited chars (SHORT_CHAR): 0x00-0x1F except tab/vtab/ff. Checked after
+            // line_count so that raw newlines still reach the bad_token case below.
+            if (ProhibitedCharacters.SHORT_CHAR.includes(c)) {
+                error("invalid character [" + printCodePointAsString(c) + "]");
             }
 
             switch (c) {
@@ -2215,6 +2218,9 @@ final class IonReaderTextRawTokensX
     protected int read_double_quoted_char(boolean is_clob) throws IOException
     {
         int c = read_char();
+        if (ProhibitedCharacters.SHORT_CHAR.includes(c)) {
+            error("invalid character [" + printCodePointAsString(c) + "]");
+        }
         if(is_clob && c > 127) {
             throw new IonReaderTextTokenException("non ASCII character in clob: " + c);
         }
