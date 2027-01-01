@@ -154,14 +154,16 @@ class IonReaderContinuableCoreBinary extends IonCursorBinary implements IonReade
     /**
      * Reads the VarUInt starting at `peekIndex`. When this method returns, `peekIndex` will point at the first byte
      * that follows the VarUInt. NOTE: the VarUInt must fit in an `int`.
+     * @param endIndex the index of the first byte that follows the value or annotation sequence that contains the
+     *                 VarUInt. Must not exceed `limit`. It is an error for the VarUInt not to end by this index.
      * @return the value.
      */
-    int readVarUInt_1_0() {
+    int readVarUInt_1_0(long endIndex) {
         int currentByte = 0;
         int result = 0;
         while ((currentByte & HIGHEST_BIT_BITMASK) == 0) {
-            if (peekIndex >= limit) {
-                throw new IonException("Malformed data: declared length exceeds the number of bytes remaining in the stream.");
+            if (peekIndex >= endIndex) {
+                throw new IonException("Malformed data: VarUInt extends beyond the end of the data that contains it.");
             }
             currentByte = buffer[(int)(peekIndex++)];
             if (result > (Integer.MAX_VALUE >>> VALUE_BITS_PER_VARUINT_BYTE)) {
@@ -178,15 +180,17 @@ class IonReaderContinuableCoreBinary extends IonCursorBinary implements IonReade
      * VarInt. NOTE: the magnitude of the VarInt must not exceed `MAXIMUM_VAR_INT_MAGNITUDE`; callers must check that
      * the value fits in an `int` before narrowing it.
      * @param firstByte the first byte of the VarInt representation, which has already been retrieved from the buffer.
+     * @param endIndex the index of the first byte that follows the value that contains the VarInt. Must not exceed
+     *                 `limit`. It is an error for the VarInt not to end by this index.
      * @return the value.
      */
-    private long readVarInt_1_0(int firstByte) {
+    private long readVarInt_1_0(int firstByte, long endIndex) {
         int currentByte = firstByte;
         int sign = (currentByte & VAR_INT_SIGN_BITMASK) == 0 ? 1 : -1;
         long result = currentByte & LOWER_SIX_BITS_BITMASK;
         while ((currentByte & HIGHEST_BIT_BITMASK) == 0) {
-            if (peekIndex >= limit) {
-                throw new IonException("Malformed data: declared length exceeds the number of bytes remaining in the stream.");
+            if (peekIndex >= endIndex) {
+                throw new IonException("Malformed data: VarInt extends beyond the end of the data that contains it.");
             }
             currentByte = buffer[(int)(peekIndex++)];
             result = (result << VALUE_BITS_PER_VARUINT_BYTE) | (currentByte & LOWER_SEVEN_BITS_BITMASK);
@@ -201,19 +205,22 @@ class IonReaderContinuableCoreBinary extends IonCursorBinary implements IonReade
      * Reads the VarInt starting at `peekIndex`. When this method returns, `peekIndex` will point at the first byte
      * that follows the VarUInt. NOTE: the magnitude of the VarInt must not exceed `MAXIMUM_VAR_INT_MAGNITUDE`;
      * callers must check that the value fits in an `int` before narrowing it.
+     * @param endIndex the index of the first byte that follows the value that contains the VarInt. Must not exceed
+     *                 `limit`. It is an error for the VarInt not to end by this index.
      * @return the value.
      */
-    private long readVarInt_1_0() {
-        return readVarInt_1_0(buffer[(int)(peekIndex++)]);
+    private long readVarInt_1_0(long endIndex) {
+        return readVarInt_1_0(buffer[(int)(peekIndex++)], endIndex);
     }
 
     /**
      * Reads the VarInt exponent of the decimal that begins at `peekIndex` and negates it to produce the scale of the
-     * decimal. When this method returns, `peekIndex` will point at the first byte of the decimal's coefficient.
+     * decimal. The exponent may not extend beyond `valueMarker.endIndex`. When this method returns, `peekIndex` will
+     * point at the first byte of the decimal's coefficient.
      * @return the scale.
      */
     private int readDecimalScale_1_0() {
-        long scale = -readVarInt_1_0();
+        long scale = -readVarInt_1_0(valueMarker.endIndex);
         if (scale < Integer.MIN_VALUE || scale > Integer.MAX_VALUE) {
             throw new IonException("Found a decimal exponent that was too large to fit in an `int`.");
         }
@@ -363,13 +370,13 @@ class IonReaderContinuableCoreBinary extends IonCursorBinary implements IonReade
         int firstByte = buffer[(int)(peekIndex++)] & SINGLE_BYTE_MASK;
         Integer offset = null;
         if (firstByte != VAR_INT_NEGATIVE_ZERO) {
-            long offsetMinutes = readVarInt_1_0(firstByte);
+            long offsetMinutes = readVarInt_1_0(firstByte, valueMarker.endIndex);
             if (offsetMinutes < Integer.MIN_VALUE || offsetMinutes > Integer.MAX_VALUE) {
                 throw new IonException("Found a timestamp offset that was too large to fit in an `int`.");
             }
             offset = (int) offsetMinutes;
         }
-        int year = readVarUInt_1_0();
+        int year = readVarUInt_1_0(valueMarker.endIndex);
         int month = 0;
         int day = 0;
         int hour = 0;
@@ -378,20 +385,20 @@ class IonReaderContinuableCoreBinary extends IonCursorBinary implements IonReade
         BigDecimal fractionalSecond = null;
         Timestamp.Precision precision = Timestamp.Precision.YEAR;
         if (peekIndex < valueMarker.endIndex) {
-            month = readVarUInt_1_0();
+            month = readVarUInt_1_0(valueMarker.endIndex);
             precision = Timestamp.Precision.MONTH;
             if (peekIndex < valueMarker.endIndex) {
-                day = readVarUInt_1_0();
+                day = readVarUInt_1_0(valueMarker.endIndex);
                 precision = Timestamp.Precision.DAY;
                 if (peekIndex < valueMarker.endIndex) {
-                    hour = readVarUInt_1_0();
+                    hour = readVarUInt_1_0(valueMarker.endIndex);
                     if (peekIndex >= valueMarker.endIndex) {
                         throw new IonException("Timestamps may not specify hour without specifying minute.");
                     }
-                    minute = readVarUInt_1_0();
+                    minute = readVarUInt_1_0(valueMarker.endIndex);
                     precision = Timestamp.Precision.MINUTE;
                     if (peekIndex < valueMarker.endIndex) {
-                        second = readVarUInt_1_0();
+                        second = readVarUInt_1_0(valueMarker.endIndex);
                         precision = Timestamp.Precision.SECOND;
                         if (peekIndex < valueMarker.endIndex) {
                             fractionalSecond = readBigDecimal_1_0();
@@ -846,7 +853,7 @@ class IonReaderContinuableCoreBinary extends IonCursorBinary implements IonReade
         peekIndex = annotationSequenceMarker.startIndex;
         if (minorVersion == 0) {
             while (peekIndex < annotationSequenceMarker.endIndex) {
-                annotationSids.add(readVarUInt_1_0());
+                annotationSids.add(readVarUInt_1_0(annotationSequenceMarker.endIndex));
             }
         } else {
             while (peekIndex < annotationSequenceMarker.endIndex) {
