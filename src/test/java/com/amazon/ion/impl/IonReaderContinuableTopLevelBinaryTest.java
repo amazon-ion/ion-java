@@ -820,6 +820,39 @@ public class IonReaderContinuableTopLevelBinaryTest {
 
     @ParameterizedTest(name = "constructFromBytes={0}")
     @ValueSource(booleans = {true, false})
+    public void annotationSidThatExtendsBeyondAnnotationSequenceFails(boolean constructFromBytes) throws Exception {
+        // The annotation sequence is the single non-terminal VarUInt byte 0x00. If the type ID of the wrapped string
+        // (0x84) were read as part of the SID, the annotation would resolve to $4 ('name').
+        reader = readerFor(constructFromBytes, 0xE7, 0x81, 0x00, 0x84, 'a', 'b', 'c', 'd');
+        assertSequence(next(IonType.STRING));
+        assertThrows(IonException.class, reader::getTypeAnnotationSymbols);
+        assertThrows(IonException.class, reader::getTypeAnnotations);
+        assertThrows(IonException.class, () -> reader.iterateTypeAnnotations());
+        reader.close();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void firstAnnotationSidOfStructThatExtendsBeyondAnnotationSequenceFails(boolean constructFromBytes) throws Exception {
+        // The reader reads the first annotation of a top-level struct to determine whether it is a symbol table. The
+        // annotation sequence is the single non-terminal VarUInt byte 0x00, so the SID is not complete.
+        reader = readerFor(constructFromBytes, 0xE3, 0x81, 0x00, 0xD0);
+        assertThrows(IonException.class, reader::next);
+        reader.close();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void topLevelStructWithEmptyAnnotationSequenceFails(boolean constructFromBytes) throws Exception {
+        // An annotation wrapper must have at least one annotation. The type ID of the wrapped struct (0xD2) must not be
+        // read as the first annotation when determining whether the struct is a symbol table.
+        reader = readerFor(constructFromBytes, 0xE4, 0x80, 0xD2, 0x84, 0x20);
+        assertThrows(IonException.class, reader::next);
+        reader.close();
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
     public void symbolValueSidThatDoesNotFitInIntIsNotWrapped(boolean constructFromBytes) throws Exception {
         // The symbol value SID is 2^32 + 4, which would resolve to $4 ('name') if it were narrowed to an int.
         reader = readerFor(constructFromBytes, 0x75, 0x01, 0x00, 0x00, 0x00, 0x04);

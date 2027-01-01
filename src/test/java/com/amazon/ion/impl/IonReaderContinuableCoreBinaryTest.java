@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.amazon.ion.impl;
 
+import com.amazon.ion.Decimal;
 import com.amazon.ion.IonCursor;
 import com.amazon.ion.IonException;
 import com.amazon.ion.IonType;
+import com.amazon.ion.Timestamp;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 
 import static com.amazon.ion.BitUtils.bytes;
 import static com.amazon.ion.IonCursor.Event.START_SCALAR;
@@ -27,6 +31,7 @@ import static com.amazon.ion.impl.IonCursorTestUtilities.scalar;
 import static com.amazon.ion.impl.IonCursorTestUtilities.scalar;
 import static com.amazon.ion.impl.IonCursorTestUtilities.startContainer;
 import static com.amazon.ion.impl.IonCursorTestUtilities.fillStringValue;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -821,6 +826,138 @@ public class IonReaderContinuableCoreBinaryTest {
             assertEquals(Integer.MIN_VALUE, reader.bigDecimalValue().scale());
             assertEquals(START_SCALAR, reader.nextValue());
             assertEquals(Integer.MAX_VALUE, reader.bigDecimalValue().scale());
+        }
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void timestampOffsetThatExtendsBeyondValueFailsCleanly(boolean constructFromBytes) {
+        try (
+            IonReaderContinuableCoreBinary reader = initializeReader(
+                constructFromBytes,
+                0xE0, 0x01, 0x00, 0xEA, // IVM
+                0x62, // Timestamp, length 2
+                0x00, 0x00, // Non-terminal VarInt offset bytes
+                0x80, // Empty string. If read as part of the timestamp, this would terminate the offset.
+                0x0F, // Null. If read as part of the timestamp, this and the next byte would be the year 2000.
+                0xD0  // Empty struct
+            )
+        ) {
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertThrows(IonException.class, reader::timestampValue);
+        }
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void timestampYearThatExtendsBeyondValueFailsCleanly(boolean constructFromBytes) {
+        try (
+            IonReaderContinuableCoreBinary reader = initializeReader(
+                constructFromBytes,
+                0xE0, 0x01, 0x00, 0xEA, // IVM
+                0x62, // Timestamp, length 2
+                0x80, // VarInt 0 (UTC offset)
+                0x0F, // Non-terminal VarUInt year byte
+                0x80, // Empty string. If read as part of the timestamp, this would complete the year 1920.
+                0x62, // Timestamp, length 2
+                0x00, 0x80, // VarInt 0 (UTC offset), padded to two bytes, with no year
+                0x0F, // Null. If read as part of the timestamp, this and the next byte would be the year 2000.
+                0xD0  // Empty struct
+            )
+        ) {
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertThrows(IonException.class, reader::timestampValue);
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertEquals(IonType.STRING, reader.getType());
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertThrows(IonException.class, reader::timestampValue);
+        }
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void timestampFractionExponentThatExtendsBeyondValueFailsCleanly(boolean constructFromBytes) {
+        try (
+            IonReaderContinuableCoreBinary reader = initializeReader(
+                constructFromBytes,
+                0xE0, 0x01, 0x00, 0xEA, // IVM
+                0x69, // Timestamp, length 9
+                0x80, // VarInt 0 (UTC offset)
+                0x0F, 0xD0, // Year VarUInt 2000
+                0x81, 0x81, // Month 1, day 1
+                0x80, 0x80, 0x80, // Hour 0, minute 0, second 0
+                0x00, // Non-terminal VarInt fraction exponent byte
+                0x80  // Empty string. If read as part of the timestamp, this would terminate the exponent.
+            )
+        ) {
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertThrows(IonException.class, reader::timestampValue);
+        }
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void decimalExponentThatExtendsBeyondValueFailsCleanly(boolean constructFromBytes) {
+        try (
+            IonReaderContinuableCoreBinary reader = initializeReader(
+                constructFromBytes,
+                0xE0, 0x01, 0x00, 0xEA, // IVM
+                0x51, // Decimal, length 1
+                0x01, // Non-terminal VarInt exponent byte
+                0x80  // Empty string. If read as part of the decimal, this would complete the exponent 128.
+            )
+        ) {
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertThrows(IonException.class, reader::decimalValue);
+            assertThrows(IonException.class, reader::bigDecimalValue);
+        }
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void annotationSidThatExtendsBeyondAnnotationSequenceFailsCleanly(boolean constructFromBytes) {
+        try (
+            IonReaderContinuableCoreBinary reader = initializeReader(
+                constructFromBytes,
+                0xE0, 0x01, 0x00, 0xEA, // IVM
+                0xE7, // Annotation wrapper, length 7
+                0x81, // Annotations length 1
+                0x00, // Non-terminal VarUInt annotation SID byte
+                0x84, 'a', 'b', 'c', 'd' // String length 4. If its type ID were read as part of the SID, the SID would be 4.
+            )
+        ) {
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertThrows(IonException.class, reader::getAnnotationIds);
+        }
+    }
+
+    @ParameterizedTest(name = "constructFromBytes={0}")
+    @ValueSource(booleans = {true, false})
+    public void subfieldsThatEndAtTheEndOfTheirContainingDataSucceed(boolean constructFromBytes) {
+        try (
+            IonReaderContinuableCoreBinary reader = initializeReader(
+                constructFromBytes,
+                0xE0, 0x01, 0x00, 0xEA, // IVM
+                0x64, // Timestamp, length 4
+                0x00, 0x80, // VarInt 0 (UTC offset), padded to two bytes
+                0x0F, 0xD0, // Year VarUInt 2000
+                0x52, // Decimal, length 2
+                0x00, 0x81, // Exponent VarInt 1, padded to two bytes, with an implicit coefficient of 0
+                0xE5, // Annotation wrapper, length 5
+                0x82, // Annotations length 2
+                0x00, 0x84, // Annotation SID VarUInt 4, padded to two bytes
+                0x21, 0x01 // Int 1
+            )
+        ) {
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertEquals(Timestamp.valueOf("2000T"), reader.timestampValue());
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertEquals(new BigDecimal("0E+1"), reader.bigDecimalValue());
+            assertEquals(Decimal.valueOf(BigInteger.ZERO, -1), reader.decimalValue());
+            assertEquals(START_SCALAR, reader.nextValue());
+            assertArrayEquals(new int[] {4}, reader.getAnnotationIds());
+            assertEquals(1, reader.intValue());
+            assertEquals(IonCursor.Event.NEEDS_DATA, reader.nextValue());
         }
     }
 }
