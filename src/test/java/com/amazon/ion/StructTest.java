@@ -760,6 +760,24 @@ public class StructTest
     }
 
     @Test
+    public void testPutReplacesDuplicatesAfterCloneAndRemove()
+    {
+        IonStruct struct = struct("{ a:1, b:2, c:3, d:4, e:5, f:6, a:7 }");
+        IonStruct copy = struct.cloneAndRemove("b");
+        copy.put("a", system().newInt(0));
+        assertEquals(struct("{ c:3, d:4, e:5, f:6, a:0 }"), copy);
+    }
+
+    @Test
+    public void testPutReplacesDuplicatesAfterCloneAndRetain()
+    {
+        IonStruct struct = struct("{ a:1, b:2, c:3, d:4, e:5, f:6, a:7 }");
+        IonStruct copy = struct.cloneAndRetain("a", "c", "d", "e", "f", "g");
+        copy.put("a", system().newInt(0));
+        assertEquals(struct("{ c:3, d:4, e:5, f:6, a:0 }"), copy);
+    }
+
+    @Test
     public void testPutOfClone()
     {
         IonStruct s = system().newEmptyStruct();

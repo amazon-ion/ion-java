@@ -528,7 +528,8 @@ final class IonStructLite
 
         // first we remove the any existing fields
         // associated with fieldName (which may be none)
-        if (_field_map_duplicate_count == 0 && fieldMapIsActive(_child_count))
+        // Building the field map counts the duplicates, so it must be done before checking the count.
+        if (fieldMapIsActive(_child_count) && _field_map_duplicate_count == 0)
         {
             // we have a map and no duplicates so the index
             // (aka map) is all we need to find the only
